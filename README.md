@@ -219,14 +219,52 @@ System evaluation will consider estimated carbon reduction, execution costs, dea
 
 ## Getting Started
 
-Clone the repository:
+### Set up the local importer
+
+From a Mac with Python 3.11 or later, clone the repository and install WattOptima in a virtual environment.
 
 ```bash
 git clone https://github.com/arrathikan/WattOptima.git
 cd WattOptima
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+mkdir -p data/raw/benchmarks
 ```
 
-Environment setup and execution instructions will be added as the corresponding components are implemented.
+### Import benchmark CSVs
+
+Place the original CSVs your friends exported from the WattOptima Benchmark Collector in `data/raw/benchmarks/`. The importer reads CSV files directly in that folder, preserves the originals, and supports both the nine-run v2 and 36-run v3 collector formats.
+
+```bash
+.venv/bin/python -m wattoptima
+```
+
+Use `--benchmark-dir` to import from a different folder and `--output-dir` to change the default output folder, `data/processed/`.
+
+- `benchmark_runs.csv` contains one record per unambiguous run ID. Failed and cancelled attempts retain their status and any supplied error. Missing energy stays blank.
+- `validation_report.json` shows import totals, per-session coverage and outcomes, distinct energy batches, and issues with source filenames and row numbers where applicable. It flags missing, repeated, and unexpected benchmark combinations independently of the success count. It includes the SHA-256 digest of the combined CSV.
+
+The command writes reviewable results when some inputs fail validation and exits with code 1. Review the reported issues before using the combined data. Failed and cancelled attempts are reported separately as warnings. Keep participant data and generated outputs local.
+
+### Add a Sri Lanka carbon factor from Ember
+
+To import benchmarks and an Ember annual electricity export in one command, supply the Ember file and year together. Replace the two quoted paths with the locations on your Mac.
+
+```bash
+.venv/bin/python -m wattoptima \
+  --benchmark-dir "$HOME/WattOptima-Benchmark-Results" \
+  --carbon-file "$HOME/Downloads/release_generation_yearly_global.csv" \
+  --carbon-year 2025
+```
+
+The command selects the **Sri Lanka** row for **Total generation** in the requested year and writes `data/processed/sri_lanka_carbon_factor.csv` with the country, year, emissions intensity, unit (`gCO2e/kWh`), and source filename. The Ember factor is separate from benchmark records and counts. A missing or unusable year produces an error listing the available years. Omit both carbon flags to import benchmarks independently.
+
+### Run the tests
+
+```bash
+.venv/bin/python -m pip install -e '.[test]'
+.venv/bin/python -m pytest -q
+```
 
 ## Related Project
 

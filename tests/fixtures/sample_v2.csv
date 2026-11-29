@@ -1,0 +1,10 @@
+schema_version,benchmark_version,run_id,started_at_utc,sample_version,seed,input_bytes,compression_method,compression_level,runtime_seconds,output_bytes,status,session_id,repetition,process_cpu_seconds,device_id,os,cpu_architecture,cpu_model,logical_core_count,total_ram_bytes,python_version,zlib_runtime_version
+2,synthetic-v1,v2-run-01,2026-01-01T12:00:00+00:00,example,42,25000000,ZIP_DEFLATED,6,0.26,12500000,succeeded,synthetic-v2,1,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-02,2026-01-01T12:00:00+00:00,example,42,25000000,ZIP_DEFLATED,6,0.27,12500000,succeeded,synthetic-v2,2,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-03,2026-01-01T12:00:00+00:00,example,42,25000000,ZIP_DEFLATED,6,0.28,12500000,succeeded,synthetic-v2,3,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-04,2026-01-01T12:00:00+00:00,example,42,100000000,ZIP_DEFLATED,6,0.29,50000000,succeeded,synthetic-v2,1,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-05,2026-01-01T12:00:00+00:00,example,42,100000000,ZIP_DEFLATED,6,0.3,50000000,succeeded,synthetic-v2,2,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-06,2026-01-01T12:00:00+00:00,example,42,100000000,ZIP_DEFLATED,6,0.31,50000000,succeeded,synthetic-v2,3,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-07,2026-01-01T12:00:00+00:00,example,42,250000000,ZIP_DEFLATED,6,0.32,125000000,succeeded,synthetic-v2,1,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-08,2026-01-01T12:00:00+00:00,example,42,250000000,ZIP_DEFLATED,6,0.33,125000000,succeeded,synthetic-v2,2,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
+2,synthetic-v1,v2-run-09,2026-01-01T12:00:00+00:00,example,42,250000000,ZIP_DEFLATED,6,0.33999999999999997,125000000,succeeded,synthetic-v2,3,0.2,device-example-2,Synthetic OS,arm64,Example CPU,8,8000000000,3.11.0,1.2.13
