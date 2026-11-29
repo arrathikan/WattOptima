@@ -9,6 +9,7 @@ dist/
 /data/raw/
 /data/processed/
 /data/analysis/
+/data/models/
 wattoptima-*.csv
 release_generation_yearly_global.csv
 benchmark_runs.csv
@@ -17,3 +18,6 @@ sri_lanka_carbon_factor.csv
 device_comparison.csv
 carbon_estimates.csv
 analysis_summary.json
+runtime_model.pkl
+evaluation_report.json
+held_out_predictions.csv
