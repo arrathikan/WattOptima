@@ -15,6 +15,11 @@ from wattoptima.runtime_demo import (
 TITLE = "WattOptima Runtime Predictor"
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = PROJECT_DIR / DEFAULT_OUTPUT_DIR / RIDGE_FILENAME
+ZIP_LEVELS = {
+    1: ("Fast", "Level 1 favors speed and usually produces a larger ZIP."),
+    6: ("Balanced", "Level 6 balances compression time and ZIP size."),
+    9: ("Smaller ZIP", "Level 9 aims for a smaller ZIP and can take longer."),
+}
 CPU_ARCHITECTURES = ("arm64", "aarch64", "x86_64", "AMD64", "x86", "i686", "armv7l", "riscv64", "ppc64le")
 POWER_SOURCE_LABELS = {"ac": "Plugged in (AC)", "battery": "Battery"}
 POWER_MODE_LABELS = {
@@ -160,8 +165,10 @@ def main():
             levels = sample.levels if sample else ()
             level = st.radio(
                 "ZIP compression level", levels, key=f"level:{input_id}", horizontal=True,
-                disabled=len(levels) <= 1,
+                format_func=lambda value: f"{value} · {ZIP_LEVELS[value][0]}", disabled=len(levels) <= 1,
             )
+            if levels:
+                st.caption(" ".join(ZIP_LEVELS[value][1] for value in levels))
             if len(levels) == 1:
                 hint = f"This sample was benchmarked at level {levels[0]}."
                 if any(len(other.levels) > 1 for other in samples.values()):
