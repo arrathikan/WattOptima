@@ -334,8 +334,8 @@ From the repository root on macOS, install the UI extra and train once from your
 
 Open `http://127.0.0.1:8501`. Streamlit reads `data/models/runtime/runtime_ridge.pkl` and uses the same Python inference code as the CLI. The CLI still defaults to the evaluation winner in `runtime_model.pkl`. To use a Ridge bundle you trained to another folder, set `WATTOPTIMA_RIDGE_MODEL` to its path before launching. The app needs only the saved bundle for prediction.
 
-1. Choose **Generated 100 MB** and ZIP level 6. The screen shows the exact byte count and levels recorded for the sample.
-2. Enter the laptop details you know. For example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**.
+1. Choose **Generated 100 MB** for the level-6 baseline. Choose a bundled TXT, CSV, or JPEG to compare levels 1, 6, and 9 where the fitted model supports them. The sample menu shows the available levels, and the form shows the exact byte count.
+2. Enter at least one hardware detail, such as CPU model, CPU architecture, logical core count, or RAM. For a more complete example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**. If your architecture is missing from the dropdown, type it and press **Enter**.
 3. Click **Predict Runtime**. The result shows seconds, the submitted workload, and the Ridge model version. Expand **Submitted laptop details** to review what produced that result.
 4. For an optional latest-start estimate, enter a deadline date and time and set a safety margin in seconds. The default timezone is **Asia/Colombo** and the default margin is **60 seconds**. The app subtracts the predicted duration and margin from the deadline.
 

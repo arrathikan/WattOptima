@@ -22,6 +22,8 @@ GENERATED = "mixed-shake256-v1:20260413:100000000"
 def candidates(tmp_path_factory):
     project = tmp_path_factory.mktemp("runtime_demo")
     copyfile(ROOT / "runtime_app.py", project / "runtime_app.py")
+    (project / ".streamlit").mkdir()
+    copyfile(ROOT / ".streamlit/runtime_demo.css", project / ".streamlit/runtime_demo.css")
     with (ROOT / "tests/fixtures/sample_v3.csv").open(newline="") as source:
         reader = csv.DictReader(source)
         fields = reader.fieldnames
@@ -72,6 +74,9 @@ def test_form_mapping_and_gib_conversion(candidates):
     }
     with pytest.raises(ValueError, match="compression level supported"):
         make_request(sample, 9, **hardware)
+    assert make_request(sample, 6, **{**hardware, "cpu_architecture": " custom-arch "})["laptop"][
+        "cpu_architecture"
+    ] == "custom-arch"
     assert gib_to_bytes(None) is None
     with pytest.raises(ValueError, match="Installed RAM"):
         gib_to_bytes(float("inf"))
@@ -119,7 +124,10 @@ def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candid
     assert not app.exception
     assert app.title[0].value == "WattOptima Runtime Predictor"
     assert app.selectbox(key="sample").value == GENERATED
-    assert app.selectbox(key=f"level:{GENERATED}").options == ["6"]
+    assert "Bundled TXT · ZIP 1, 6, 9" in app.selectbox(key="sample").options
+    assert app.radio(key=f"level:{GENERATED}").options == ["6"]
+    assert app.radio(key=f"level:{GENERATED}").disabled
+    assert any("This sample was benchmarked at level 6." in caption.value for caption in app.caption)
     assert any("100,000,000 bytes" in caption.value for caption in app.caption)
     app.text_input(key="cpu_model").set_value("Unseen CPU")
     app.selectbox(key="cpu_architecture").select("arm64")
@@ -135,15 +143,43 @@ def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candid
     assert app.metric[0].value == f"{expected['predicted_runtime_seconds']:.7g} s"
     assert any("Ridge regression · zip-runtime-v1" in caption.value for caption in app.caption)
     app.selectbox(key="sample").select("wattoptima-txt-v1").run()
-    assert app.selectbox(key="level:wattoptima-txt-v1").options == ["1", "6", "9"]
+    assert app.radio(key="level:wattoptima-txt-v1").options == ["1", "6", "9"]
+    assert not app.radio(key="level:wattoptima-txt-v1").disabled
     assert app.session_state["last_prediction"]["prediction"] == expected
     assert any("Generated 100 MB · ZIP level 6" in markdown.value for markdown in app.markdown)
-    app.selectbox(key="level:wattoptima-txt-v1").select(9)
+    app.radio(key="level:wattoptima-txt-v1").set_value(9)
     app.button[0].click().run()
     assert not app.exception
     assert app.session_state["last_prediction"]["prediction"]["workload"]["compression_level"] == 9
     app.selectbox(key="sample").select(GENERATED).run()
-    assert app.selectbox(key=f"level:{GENERATED}").value == 6
+    assert app.radio(key=f"level:{GENERATED}").value == 6
+
+
+def test_app_rejects_empty_hardware_and_accepts_a_single_architecture(candidates, monkeypatch):
+    project, _ = candidates
+    monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    assert not app.error
+    app.button[0].click().run()
+    assert not app.exception
+    assert "Enter at least one hardware detail" in app.error[0].value
+    assert not app.metric
+    assert "last_prediction" not in app.session_state
+
+    options = app.selectbox(key="cpu_architecture").options
+    assert {"AMD64", "aarch64", "armv7l", "riscv64"}.issubset(options)
+    app.selectbox(key="cpu_architecture").select("riscv64")
+    app.button[0].click().run()
+    assert not app.error
+    assert app.metric
+    assert app.session_state["last_prediction"]["laptop"]["cpu_architecture"] == "riscv64"
+
+    previous = app.session_state["last_prediction"]
+    app.selectbox(key="cpu_architecture").select(None)
+    app.button[0].click().run()
+    assert "Enter at least one hardware detail" in app.error[0].value
+    assert app.metric[0].label == "Last successful prediction"
+    assert app.session_state["last_prediction"] == previous
 
 
 def test_deadline_estimate_uses_fixed_clock_and_safety_margin():
@@ -172,6 +208,7 @@ def test_app_renders_submitted_deadline_with_timezone_and_margin(candidates, mon
     monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
     app = AppTest.from_file(project / "runtime_app.py").run()
     assert app.text_input(key="deadline_timezone").value == "Asia/Colombo"
+    app.number_input(key="logical_core_count").set_value(8)
     app.date_input(key="deadline_date").set_value(date(2027, 1, 12))
     app.time_input(key="deadline_time").set_value(time(15))
     app.number_input(key="margin").set_value(42)

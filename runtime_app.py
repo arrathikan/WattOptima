@@ -15,6 +15,7 @@ from wattoptima.runtime_demo import (
 TITLE = "WattOptima Runtime Predictor"
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = PROJECT_DIR / DEFAULT_OUTPUT_DIR / RIDGE_FILENAME
+CPU_ARCHITECTURES = ("arm64", "aarch64", "x86_64", "AMD64", "x86", "i686", "armv7l", "riscv64", "ppc64le")
 POWER_SOURCE_LABELS = {"ac": "Plugged in (AC)", "battery": "Battery"}
 POWER_MODE_LABELS = {
     "automatic": "Automatic", "low_power": "Low Power", "low_power_off": "Low Power off",
@@ -30,10 +31,10 @@ LAPTOP_LABELS = {
 }
 
 
-def category_input(field, categories, *, usual=(), labels=None, disabled=False):
+def category_input(field, categories, *, usual=(), labels=None, placeholder="Leave blank if unknown", disabled=False):
     choices = list(dict.fromkeys((*categories.get(field, []), *usual)))
     return st.selectbox(
-        LAPTOP_LABELS[field], choices, index=None, placeholder="Unknown", key=field,
+        LAPTOP_LABELS[field], choices, index=None, placeholder=placeholder, key=field,
         format_func=lambda value: (labels or {}).get(value, value),
         accept_new_options=labels is None, disabled=disabled,
     )
@@ -41,11 +42,15 @@ def category_input(field, categories, *, usual=(), labels=None, disabled=False):
 
 def laptop_inputs(categories, disabled):
     st.subheader("Laptop details")
-    st.caption("Leave any unknown laptop details blank. CPU names can be entered directly.")
+    st.caption("Enter a CPU model, architecture, core count, or RAM to get an estimate. Add other details if you know them.")
     cpu_model = st.text_input("CPU model", placeholder="e.g. Apple M2", key="cpu_model", disabled=disabled)
     architecture, operating_system = st.columns(2)
     with architecture:
-        cpu_architecture = category_input("cpu_architecture", categories, usual=("arm64", "x86_64"), disabled=disabled)
+        cpu_architecture = category_input(
+            "cpu_architecture", categories, usual=CPU_ARCHITECTURES,
+            placeholder="Choose or type an architecture", disabled=disabled,
+        )
+        st.caption("Press Enter to use an architecture you type.")
     with operating_system:
         laptop_os = category_input("os", categories, usual=("macOS", "Windows", "Linux"), disabled=disabled)
     cores, memory = st.columns(2)
@@ -92,11 +97,11 @@ def deadline_inputs(disabled):
 def render_result(submitted):
     st.subheader("Runtime estimate")
     if submitted is None:
-        st.write("Select a sample and submit your laptop details to estimate its compression time.")
+        st.write("Your estimate will appear here after you submit a sample and at least one hardware detail.")
         return
     prediction = submitted["prediction"]
     seconds = prediction["predicted_runtime_seconds"]
-    st.metric("Last submitted prediction", f"{seconds:.7g} s")
+    st.metric("Last successful prediction", f"{seconds:.7g} s")
     st.write(f"{submitted['sample'].label} · ZIP level {prediction['workload']['compression_level']}")
     st.caption(
         f"Ridge regression · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
@@ -120,8 +125,10 @@ def render_result(submitted):
 
 def main():
     st.set_page_config(page_title=TITLE, layout="wide")
-    st.title(TITLE)
-    st.write("Estimate ZIP compression time for a known benchmark on the laptop you describe.")
+    st.html(PROJECT_DIR / ".streamlit" / "runtime_demo.css")
+    with st.container(key="runtime_header", border=True):
+        st.title(TITLE)
+        st.write("Estimate ZIP compression time from WattOptima benchmarks and your laptop's specifications.")
     bundle, samples, categories = None, {}, {}
     try:
         path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH).expanduser()
@@ -134,33 +141,32 @@ def main():
         st.write("Train with processed benchmarks from at least two eligible devices.")
         st.code(".venv/bin/python -m wattoptima train-runtime", language="bash")
         st.caption(f"Set {MODEL_PATH_ENV} before launching to select a locally trained Ridge bundle elsewhere.")
-    else:
-        training = bundle.get("training", {})
-        if training:
-            details = f"Fitted on {training['devices']} devices and {training['examples']} benchmark examples."
-            if training["evidence_scope"] == "exploratory_two_devices":
-                details += " The two-device evaluation is exploratory."
-            st.caption(f"Ridge regression · {bundle['model_version']} · {details}")
 
     available = bundle is not None
     inputs, results = st.columns([1.55, 1], gap="large")
-    with inputs.container(border=True):
+    with inputs.container(key="compression_form", border=True):
         st.subheader("Compression job")
         sample_ids = list(samples)
         demo_sample = "mixed-shake256-v1:20260413:100000000"
         default_index = sample_ids.index(demo_sample) if demo_sample in samples else 0 if samples else None
         input_id = st.selectbox(
             "Benchmark sample", sample_ids, index=default_index, key="sample",
-            format_func=lambda item: samples[item].label, disabled=not available,
+            format_func=lambda item: samples[item].option_label, disabled=not available,
         )
         sample = samples.get(input_id)
         if sample:
             st.caption(f"{FILE_TYPES[sample.input_type]} · {sample.input_bytes:,} bytes")
         with st.form("runtime_prediction", border=False, enter_to_submit=False):
-            level = st.selectbox(
-                "ZIP compression level", sample.levels if sample else (), key=f"level:{input_id}", disabled=not sample,
-                help="Choose one of the levels recorded for this sample.",
+            levels = sample.levels if sample else ()
+            level = st.radio(
+                "ZIP compression level", levels, key=f"level:{input_id}", horizontal=True,
+                disabled=len(levels) <= 1,
             )
+            if len(levels) == 1:
+                hint = f"This sample was benchmarked at level {levels[0]}."
+                if any(len(other.levels) > 1 for other in samples.values()):
+                    hint += " Choose a sample with multiple ZIP levels to compare settings."
+                st.caption(hint)
             laptop = laptop_inputs(categories, disabled=not available)
             day, clock, timezone_name, margin = deadline_inputs(disabled=not available)
             submitted = st.form_submit_button(
@@ -179,8 +185,18 @@ def main():
                     "sample": sample, "prediction": prediction, "laptop": laptop,
                     "deadline": deadline, "margin": margin,
                 }
-    with results.container(border=True):
+    with results.container(key="runtime_result", border=True):
         render_result(st.session_state.get("last_prediction"))
+        if available:
+            with st.expander("Model and benchmark coverage"):
+                st.write(f"Ridge regression · {bundle['model_version']}")
+                total_configurations = sum(len(sample.levels) for sample in samples.values())
+                st.caption(f"{len(samples)} benchmark samples · {total_configurations} supported configurations")
+                training = bundle.get("training")
+                if training:
+                    st.caption(f"Trained on {training['devices']} laptops and {training['examples']} benchmark examples.")
+                    if training["evidence_scope"] == "exploratory_two_devices":
+                        st.caption("The two-laptop evaluation is exploratory.")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
 from .runtime import load_bundle
-from .runtime_data import CATEGORICAL_FEATURES, NUMERIC_FEATURES, Workload, feature_schema
+from .runtime_data import CATEGORICAL_FEATURES, NUMERIC_FEATURES, Workload, category, feature_schema
 
 MODEL_PATH_ENV = "WATTOPTIMA_RIDGE_MODEL"
 DEFAULT_TIMEZONE = "Asia/Colombo"
@@ -35,6 +35,11 @@ class Sample:
         if self.input_type == "generated":
             return f"Generated {self.input_bytes / 1_000_000:g} MB"
         return f"Bundled {FILE_TYPES[self.input_type]}"
+
+    @property
+    def option_label(self) -> str:
+        levels = ", ".join(str(level) for level in self.levels)
+        return f"{self.label} · ZIP {levels}"
 
 
 def load_ridge_bundle(path: Path) -> dict:
@@ -127,10 +132,14 @@ def make_request(
 ) -> dict:
     if compression_level not in sample.levels:
         raise ValueError("Select a compression level supported for this sample.")
+    cpu_model = category(cpu_model)
+    cpu_architecture = category(cpu_architecture or "")
+    if all(value is None for value in (cpu_model, cpu_architecture, logical_core_count, ram_gib)):
+        raise ValueError("Enter at least one hardware detail: CPU model, CPU architecture, logical cores, or RAM.")
     return {
         "workload": {"input_id": sample.input_id, "compression_level": compression_level},
         "laptop": {
-            "cpu_model": cpu_model.strip() or None, "cpu_architecture": cpu_architecture,
+            "cpu_model": cpu_model, "cpu_architecture": cpu_architecture,
             "logical_core_count": logical_core_count, "total_ram_bytes": gib_to_bytes(ram_gib),
             "os": os, "power_source": power_source, "power_mode": power_mode,
         },
