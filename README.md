@@ -233,13 +233,13 @@ mkdir -p data/raw/benchmarks
 
 ### Import benchmark CSVs
 
-Place the original CSVs your friends exported from the WattOptima Benchmark Collector in `data/raw/benchmarks/`. The importer reads CSV files directly in that folder, preserves the originals, and supports both the nine-run v2 and 36-run v3 collector formats.
+Place the original CSVs your friends exported from the WattOptima Benchmark Collector in `data/raw/benchmarks/`, or open [import_data.py](import_data.py) and set `BENCHMARK_DIR` to the folder on your Mac. The importer preserves the originals and supports both the nine-run v2 and 36-run v3 collector formats.
 
 ```bash
-.venv/bin/python -m wattoptima
+.venv/bin/python import_data.py
 ```
 
-Use `--benchmark-dir` to import from a different folder and `--output-dir` to change the default output folder, `data/processed/`.
+Set `OUTPUT_DIR` in the script to change the default output folder, `data/processed/`. The script resolves relative paths from the repository root. The `python -m wattoptima` CLI also supports path flags for automation.
 
 - `benchmark_runs.csv` contains one record per unambiguous run ID. Failed and cancelled attempts retain their status and any supplied error. Missing energy stays blank.
 - `validation_report.json` shows import totals, per-session coverage and outcomes, distinct energy batches, and issues with source filenames and row numbers where applicable. It flags missing, repeated, and unexpected benchmark combinations independently of the success count. It includes the SHA-256 digest of the combined CSV.
@@ -248,16 +248,15 @@ The command writes reviewable results when some inputs fail validation and exits
 
 ### Add a Sri Lanka carbon factor from Ember
 
-To import benchmarks and an Ember annual electricity export in one command, supply the Ember file and year together. Replace the two quoted paths with the locations on your Mac.
+To include an Ember annual electricity export, set `CARBON_FILE` to the CSV path and `CARBON_YEAR` to the year you want in [import_data.py](import_data.py), then run the same command. For example, your settings could look like this.
 
-```bash
-.venv/bin/python -m wattoptima \
-  --benchmark-dir "$HOME/WattOptima-Benchmark-Results" \
-  --carbon-file "$HOME/Downloads/release_generation_yearly_global.csv" \
-  --carbon-year 2025
+```python
+BENCHMARK_DIR = "~/WattOptima-Benchmark-Results"
+CARBON_FILE = "~/Downloads/release_generation_yearly_global.csv"
+CARBON_YEAR = 2025
 ```
 
-The command selects the **Sri Lanka** row for **Total generation** in the requested year and writes `data/processed/sri_lanka_carbon_factor.csv` with the country, year, emissions intensity, unit (`gCO2e/kWh`), and source filename. The Ember factor is separate from benchmark records and counts. A missing or unusable year produces an error listing the available years. Omit both carbon flags to import benchmarks independently.
+The command selects the **Sri Lanka** row for **Total generation** in the requested year and writes `data/processed/sri_lanka_carbon_factor.csv` with the country, year, emissions intensity, unit (`gCO2e/kWh`), and source filename. The Ember factor is separate from benchmark records and counts. A missing or unusable year produces an error listing the available years. Leave `CARBON_FILE = ""` to import benchmarks independently.
 
 ### Run the tests
 
