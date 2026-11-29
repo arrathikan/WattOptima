@@ -1,0 +1,41 @@
+[data-testid="stMainBlockContainer"] {
+    max-width: 84rem;
+    padding-top: 2rem;
+}
+
+.st-key-runtime_header {
+    background: linear-gradient(110deg, #102f28, #145241);
+    border-radius: 1rem;
+}
+
+.st-key-runtime_header h1 {
+    color: #ffffff;
+    font-size: clamp(1.85rem, 3vw, 2.75rem);
+    line-height: 1.14;
+}
+
+.st-key-runtime_header p {
+    color: #e0f4eb;
+}
+
+.st-key-compression_form,
+.st-key-runtime_result {
+    background: #ffffff;
+    border-radius: 1rem;
+}
+
+.st-key-runtime_result [data-testid="stMetric"] {
+    background: #e5f4ec;
+    border-radius: 0.75rem;
+    padding: 0.9rem 1rem;
+}
+
+.st-key-runtime_result [data-testid="stMetricValue"] {
+    color: #105740;
+}
+
+@media (max-width: 640px) {
+    [data-testid="stMainBlockContainer"] {
+        padding-top: 1rem;
+    }
+}
