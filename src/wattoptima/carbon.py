@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 CARBON_FILENAME = "sri_lanka_carbon_factor.csv"
 COUNTRY = "Sri Lanka"
 UNIT = "gCO2e/kWh"
+FACTOR_FIELDS = ("country", "year", "intensity", "unit", "source_filename")
 INTENSITY_COLUMN = f"Emissions intensity ({UNIT})"
 EMBER_COLUMNS = {"Area", "Electricity source", "Year", INTENSITY_COLUMN}
 
@@ -72,7 +73,7 @@ def write_carbon_factor(carbon_file: Path, year: int, output_dir: Path) -> dict:
     with TemporaryDirectory(prefix=".wattoptima-carbon-", dir=destination.parent) as staging:
         temporary = Path(staging) / CARBON_FILENAME
         with temporary.open("w", encoding="utf-8", newline="") as output:
-            writer = csv.DictWriter(output, fieldnames=list(factor), lineterminator="\n")
+            writer = csv.DictWriter(output, fieldnames=FACTOR_FIELDS, lineterminator="\n")
             writer.writeheader()
             writer.writerow(factor)
         temporary.replace(destination)

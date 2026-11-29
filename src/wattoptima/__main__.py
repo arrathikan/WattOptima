@@ -1,9 +1,10 @@
-"""Command-line entry point for local benchmark and optional Ember ingestion."""
+"""Command-line entry point for local import and analysis."""
 
 import argparse
 import sys
 from pathlib import Path
 
+from .analysis import main as analyze_main
 from .benchmarks import (
     DEFAULT_BENCHMARK_DIR, DEFAULT_OUTPUT_DIR, REPORT_FILENAME, RUNS_FILENAME, import_benchmarks,
 )
@@ -11,7 +12,13 @@ from .carbon import CARBON_FILENAME, write_carbon_factor
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Import WattOptima benchmark exports.")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["analyze"]:
+        return analyze_main(argv[1:])
+    parser = argparse.ArgumentParser(
+        description="Import WattOptima benchmark exports.",
+        epilog="Run python -m wattoptima analyze --help for benchmark analysis.",
+    )
     parser.add_argument("--benchmark-dir", type=Path, default=DEFAULT_BENCHMARK_DIR,
                         help="folder with collector CSVs (default: %(default)s)")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR,
