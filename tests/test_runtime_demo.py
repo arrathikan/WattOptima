@@ -1,0 +1,182 @@
+import csv
+import pickle
+from datetime import UTC, date, datetime, time, timedelta
+from math import isfinite
+from pathlib import Path
+from shutil import copyfile
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from wattoptima.runtime import MODEL_FILENAME, RIDGE_FILENAME, load_bundle, predict_runtime, train_runtime
+from wattoptima.runtime_demo import (
+    DEFAULT_TIMEZONE, MODEL_PATH_ENV, deadline_at, gib_to_bytes, latest_estimated_start,
+    load_ridge_bundle, make_request, supported_samples,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+GENERATED = "mixed-shake256-v1:20260413:100000000"
+
+
+@pytest.fixture(scope="module")
+def candidates(tmp_path_factory):
+    project = tmp_path_factory.mktemp("runtime_demo")
+    copyfile(ROOT / "runtime_app.py", project / "runtime_app.py")
+    with (ROOT / "tests/fixtures/sample_v3.csv").open(newline="") as source:
+        reader = csv.DictReader(source)
+        fields = reader.fieldnames
+        runs = list(reader)
+    with (project / "runs.csv").open("w", newline="") as target:
+        writer = csv.DictWriter(target, fieldnames=fields)
+        writer.writeheader()
+        for device in ("device-a", "device-b"):
+            writer.writerows({
+                **row, "device_id": device, "session_id": f"{device}-session", "run_id": f"{device}-{row['run_id']}",
+            } for row in runs)
+    output = project / "data/models/runtime"
+    report = train_runtime(project / "runs.csv", output)
+    assert report["model_selection"]["predictor"] == "baseline"
+    return project, output
+
+
+def test_sample_choices_come_from_the_saved_bundle(candidates):
+    _, folder = candidates
+    ridge = load_ridge_bundle(folder / RIDGE_FILENAME)
+    choices = supported_samples(ridge)
+    assert [(sample.input_bytes, sample.levels) for sample in choices.values()] == [
+        (25_000_000, (6,)), (100_000_000, (6,)), (250_000_000, (6,)),
+        (480_000, (1, 6, 9)), (313_352, (1, 6, 9)), (144_638, (1, 6, 9)),
+    ]
+    without_level_nine = [
+        row for row in ridge["supported_workloads"]
+        if not (row["input_id"] == "wattoptima-txt-v1" and row["compression_level"] == 9)
+    ]
+    reduced = supported_samples({**ridge, "supported_workloads": without_level_nine})
+    assert reduced["wattoptima-txt-v1"].levels == (1, 6)
+
+
+def test_form_mapping_and_gib_conversion(candidates):
+    _, folder = candidates
+    sample = supported_samples(load_ridge_bundle(folder / RIDGE_FILENAME))[GENERATED]
+    hardware = {
+        "cpu_model": "  Unseen CPU ", "cpu_architecture": "arm64", "logical_core_count": 8,
+        "ram_gib": 16.5, "os": "macOS", "power_source": "battery", "power_mode": "low_power_off",
+    }
+    assert make_request(sample, 6, **hardware) == {
+        "workload": {"input_id": GENERATED, "compression_level": 6},
+        "laptop": {
+            "cpu_model": "Unseen CPU", "cpu_architecture": "arm64", "logical_core_count": 8,
+            "total_ram_bytes": 17_716_740_096, "os": "macOS",
+            "power_source": "battery", "power_mode": "low_power_off",
+        },
+    }
+    with pytest.raises(ValueError, match="compression level supported"):
+        make_request(sample, 9, **hardware)
+    assert gib_to_bytes(None) is None
+    with pytest.raises(ValueError, match="Installed RAM"):
+        gib_to_bytes(float("inf"))
+
+
+@pytest.mark.parametrize(("model", "message"), [
+    ("missing", "No runtime bundle"),
+    ("baseline", "contains the baseline predictor"),
+    ("version", "Unsupported runtime bundle version"),
+    ("schema", "incompatible runtime feature schema"),
+])
+def test_app_disables_prediction_for_missing_or_incompatible_model(candidates, tmp_path, monkeypatch, model, message):
+    project, folder = candidates
+    path = folder / MODEL_FILENAME if model == "baseline" else tmp_path / RIDGE_FILENAME
+    if model in {"version", "schema"}:
+        bundle = load_bundle(folder / RIDGE_FILENAME)
+        update = {"model_version": "future"} if model == "version" else {"feature_schema": {}}
+        path.write_bytes(pickle.dumps({**bundle, **update}))
+    monkeypatch.setenv(MODEL_PATH_ENV, str(path))
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    assert not app.exception
+    assert message in app.error[0].value
+    assert ".venv/bin/python -m wattoptima train-runtime" in app.code[0].value
+    assert app.button[0].disabled
+    assert not app.metric
+
+
+def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candidates, monkeypatch):
+    project, folder = candidates
+    monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
+    ridge = load_ridge_bundle(folder / RIDGE_FILENAME)
+    winner = load_bundle(folder / MODEL_FILENAME)
+    assert winner["predictor"] == "baseline" and ridge["predictor"] == "ridge"
+    assert winner["training_run_id"] == ridge["training_run_id"]
+    request = {
+        "workload": {"input_id": GENERATED, "compression_level": 6},
+        "laptop": {
+            "cpu_model": "Unseen CPU", "cpu_architecture": "arm64", "logical_core_count": 8,
+            "total_ram_bytes": 16 * 2**30, "os": "macOS", "power_source": "battery", "power_mode": "low_power_off",
+        },
+    }
+    expected = predict_runtime(ridge, request)
+    assert expected["predicted_runtime_seconds"] != predict_runtime(winner, request)["predicted_runtime_seconds"]
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    assert not app.exception
+    assert app.title[0].value == "WattOptima Runtime Predictor"
+    assert app.selectbox(key="sample").value == GENERATED
+    assert app.selectbox(key=f"level:{GENERATED}").options == ["6"]
+    assert any("100,000,000 bytes" in caption.value for caption in app.caption)
+    app.text_input(key="cpu_model").set_value("Unseen CPU")
+    app.selectbox(key="cpu_architecture").select("arm64")
+    app.number_input(key="logical_core_count").set_value(8)
+    app.number_input(key="ram_gib").set_value(16.0)
+    app.selectbox(key="os").select("macOS")
+    app.selectbox(key="power_source").select("battery")
+    app.selectbox(key="power_mode").select("low_power_off")
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state["last_prediction"]["prediction"] == expected
+    assert isfinite(float(app.metric[0].value.split()[0])) and float(app.metric[0].value.split()[0]) > 0
+    assert app.metric[0].value == f"{expected['predicted_runtime_seconds']:.7g} s"
+    assert any("Ridge regression · zip-runtime-v1" in caption.value for caption in app.caption)
+    app.selectbox(key="sample").select("wattoptima-txt-v1").run()
+    assert app.selectbox(key="level:wattoptima-txt-v1").options == ["1", "6", "9"]
+    assert app.session_state["last_prediction"]["prediction"] == expected
+    assert any("Generated 100 MB · ZIP level 6" in markdown.value for markdown in app.markdown)
+    app.selectbox(key="level:wattoptima-txt-v1").select(9)
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state["last_prediction"]["prediction"]["workload"]["compression_level"] == 9
+    app.selectbox(key="sample").select(GENERATED).run()
+    assert app.selectbox(key=f"level:{GENERATED}").value == 6
+
+
+def test_deadline_estimate_uses_fixed_clock_and_safety_margin():
+    deadline = deadline_at(date(2027, 1, 12), time(15, 0), DEFAULT_TIMEZONE)
+    assert deadline is not None
+    latest, passed = latest_estimated_start(
+        deadline, 0.25, 60, now=datetime(2027, 1, 12, 9, 28, tzinfo=UTC),
+    )
+    assert latest.isoformat() == "2027-01-12T14:58:59.750000+05:30"
+    assert not passed
+    assert latest_estimated_start(deadline, 0.25, 60, now=latest + timedelta(seconds=1))[1]
+    assert deadline_at(None, None, DEFAULT_TIMEZONE) is None
+    with pytest.raises(ValueError, match="both a deadline date and time"):
+        deadline_at(date(2027, 1, 12), None, DEFAULT_TIMEZONE)
+
+
+@pytest.mark.parametrize("day", [date(2027, 3, 14), date(2027, 11, 7)])
+def test_deadline_rejects_nonunique_local_times(day):
+    clock = time(2, 30) if day.month == 3 else time(1, 30)
+    with pytest.raises(ValueError, match="ambiguous or unavailable"):
+        deadline_at(day, clock, "America/New_York")
+
+
+def test_app_renders_submitted_deadline_with_timezone_and_margin(candidates, monkeypatch):
+    project, _ = candidates
+    monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    assert app.text_input(key="deadline_timezone").value == "Asia/Colombo"
+    app.date_input(key="deadline_date").set_value(date(2027, 1, 12))
+    app.time_input(key="deadline_time").set_value(time(15))
+    app.number_input(key="margin").set_value(42)
+    app.button[0].click().run()
+    assert not app.exception
+    assert any("Latest estimated start" in markdown.value for markdown in app.markdown)
+    assert any("Asia/Colombo · 42 s safety margin" in caption.value for caption in app.caption)
+    assert app.session_state["last_prediction"]["prediction"]["predictor"] == "ridge"

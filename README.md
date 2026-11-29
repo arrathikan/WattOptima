@@ -318,8 +318,26 @@ Prediction returns seconds and the selected predictor. It accepts only configura
 - `evaluation_report.json` records dataset readiness, incomplete groups, per-device results, separate workload-group metrics, and predictor selection. MAE is the mean absolute error in seconds for a held-out laptop. Macro MAE averages those laptop-level errors with equal weight. A baseline fallback uses the overall training-fold median when that fold lacks the requested configuration.
 - `held_out_predictions.csv` includes the observed runtime, both predictions, repetition counts, and baseline fallback flags for each held-out example.
 - `runtime_model.pkl` stores the selected predictor fitted on all eligible examples, with its feature schema, units, supported configurations, and version.
+- `runtime_ridge.pkl` stores the Ridge candidate fitted on those same examples for the local demo.
 
-Each evaluation fold holds out one entire device. Two-device evaluation is exploratory and estimates performance only for the recorded ZIP workloads and conditions. With fewer than two eligible devices the trainer writes a data-readiness report and a header-only predictions CSV, and removes any previous model from that output folder.
+Each evaluation fold holds out one entire device. Two-device evaluation is exploratory and estimates performance only for the recorded ZIP workloads and conditions. With fewer than two eligible devices the trainer writes a data-readiness report and a header-only predictions CSV, and removes any previous model bundles from that output folder.
+
+### Open the local Ridge demo
+
+From the repository root on macOS, install the UI extra and train once from your processed benchmark file. Then launch Streamlit.
+
+```bash
+.venv/bin/python -m pip install -e '.[ui]'
+.venv/bin/python -m wattoptima train-runtime
+.venv/bin/python -m streamlit run runtime_app.py
+```
+
+Open `http://127.0.0.1:8501`. Streamlit reads `data/models/runtime/runtime_ridge.pkl` and uses the same Python inference code as the CLI. The CLI still defaults to the evaluation winner in `runtime_model.pkl`. To use a Ridge bundle you trained to another folder, set `WATTOPTIMA_RIDGE_MODEL` to its path before launching. The app needs only the saved bundle for prediction.
+
+1. Choose **Generated 100 MB** and ZIP level 6. The screen shows the exact byte count and levels recorded for the sample.
+2. Enter the laptop details you know. For example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**.
+3. Click **Predict Runtime**. The result shows seconds, the submitted workload, and the Ridge model version. Expand **Submitted laptop details** to review what produced that result.
+4. For an optional latest-start estimate, enter a deadline date and time and set a safety margin in seconds. The default timezone is **Asia/Colombo** and the default margin is **60 seconds**. The app subtracts the predicted duration and margin from the deadline.
 
 ### Run the tests
 

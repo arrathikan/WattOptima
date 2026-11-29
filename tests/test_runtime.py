@@ -195,6 +195,7 @@ def test_single_device_replaces_previous_model_and_evaluation(tmp_path):
     first = runtime.train_runtime(source, output)
     assert first["model_available"]
     assert read_csv(output / runtime.PREDICTIONS_FILENAME)
+    assert (output / runtime.RIDGE_FILENAME).is_file()
     previous_bundle = (output / runtime.MODEL_FILENAME).read_bytes()
 
     write_csv(source, fixture_runs(3))
@@ -205,6 +206,7 @@ def test_single_device_replaces_previous_model_and_evaluation(tmp_path):
     assert second["dataset"]["eligible_devices"] == 1
     assert second["evaluation"] is None and second["model_selection"]["predictor"] is None
     assert not (output / runtime.MODEL_FILENAME).exists()
+    assert not (output / runtime.RIDGE_FILENAME).exists()
     assert not read_csv(output / runtime.PREDICTIONS_FILENAME)
 
     (output / runtime.MODEL_FILENAME).write_bytes(previous_bundle)

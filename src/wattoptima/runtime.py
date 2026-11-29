@@ -30,6 +30,7 @@ from .runtime_data import (
 MODEL_VERSION = "zip-runtime-v1"
 DEFAULT_OUTPUT_DIR = Path("data/models/runtime")
 MODEL_FILENAME = "runtime_model.pkl"
+RIDGE_FILENAME = "runtime_ridge.pkl"
 REPORT_FILENAME = "evaluation_report.json"
 PREDICTIONS_FILENAME = "held_out_predictions.csv"
 PREDICTION_FIELDS = (
@@ -159,8 +160,11 @@ def fit_bundle(examples: list[RuntimeExample], predictor: str, training_run_id: 
     }
 
 
-def write_training_outputs(output: Path, report: dict, predictions: list[dict], bundle: dict | None) -> None:
+def write_training_outputs(
+    output: Path, report: dict, predictions: list[dict], bundle: dict | None, ridge_bundle: dict | None,
+) -> None:
     output.mkdir(parents=True, exist_ok=True)
+    bundles = {MODEL_FILENAME: bundle, RIDGE_FILENAME: ridge_bundle}
     with TemporaryDirectory(prefix=".wattoptima-runtime-", dir=output) as staging:
         temporary = Path(staging)
         with (temporary / REPORT_FILENAME).open("w", encoding="utf-8") as target:
@@ -170,17 +174,19 @@ def write_training_outputs(output: Path, report: dict, predictions: list[dict], 
             writer = csv.DictWriter(target, fieldnames=PREDICTION_FIELDS, lineterminator="\n")
             writer.writeheader()
             writer.writerows(predictions)
-        if bundle is not None:
-            with (temporary / MODEL_FILENAME).open("wb") as target:
-                pickle.dump(bundle, target, protocol=pickle.HIGHEST_PROTOCOL)
-        for filename in (MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME):
+        for filename, candidate in bundles.items():
+            if candidate is not None:
+                with (temporary / filename).open("wb") as target:
+                    pickle.dump(candidate, target, protocol=pickle.HIGHEST_PROTOCOL)
+        for filename in (*bundles, PREDICTIONS_FILENAME, REPORT_FILENAME):
             if (output / filename).is_dir():
                 raise IsADirectoryError(f"Runtime output path is a directory: {output / filename}")
 
-        if bundle is None:
-            (output / MODEL_FILENAME).unlink(missing_ok=True)
-        else:
-            (temporary / MODEL_FILENAME).replace(output / MODEL_FILENAME)
+        for filename, candidate in bundles.items():
+            if candidate is None:
+                (output / filename).unlink(missing_ok=True)
+            else:
+                (temporary / filename).replace(output / filename)
         (temporary / PREDICTIONS_FILENAME).replace(output / PREDICTIONS_FILENAME)
         (temporary / REPORT_FILENAME).replace(output / REPORT_FILENAME)
 
@@ -190,7 +196,7 @@ def train_runtime(
 ) -> dict:
     source = Path(runs_file).expanduser().resolve()
     output = Path(output_dir).expanduser().resolve()
-    if source in {output / filename for filename in (MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME)}:
+    if source in {output / filename for filename in (MODEL_FILENAME, RIDGE_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME)}:
         raise ValueError("The benchmark runs input must be separate from the runtime outputs.")
     examples, dataset = build_examples(read_table(source, RUN_FIELDS, "Benchmark runs CSV"))
     training_run_id = uuid4().hex
@@ -204,7 +210,7 @@ def train_runtime(
         "evaluation": None, "model_available": False,
     }
     predictions = []
-    bundle = None
+    bundle = ridge_bundle = None
     if devices < 2:
         report["status"] = "insufficient_devices"
     else:
@@ -212,6 +218,7 @@ def train_runtime(
         metrics = evaluation["macro_mae_seconds"]
         predictor = "ridge" if metrics["ridge"] < metrics["baseline"] else "baseline"
         bundle = fit_bundle(examples, predictor, training_run_id)
+        ridge_bundle = bundle if predictor == "ridge" else fit_bundle(examples, "ridge", training_run_id)
         report.update(
             status="evaluated",
             evidence_scope="exploratory_two_devices" if devices == 2 else "device_holdout",
@@ -222,7 +229,10 @@ def train_runtime(
             },
             model_available=True,
         )
-    write_training_outputs(output, report, predictions, bundle)
+        ridge_bundle["training"] = {
+            "devices": devices, "examples": len(examples), "evidence_scope": report["evidence_scope"],
+        }
+    write_training_outputs(output, report, predictions, bundle, ridge_bundle)
     return report
 
 
@@ -304,6 +314,7 @@ def train_main(argv: list[str]) -> int:
     if report["evidence_scope"] == "exploratory_two_devices":
         print("The two-device evaluation is exploratory.")
     print(f"Saved {report['model_selection']['predictor']} predictor: {args.output_dir / MODEL_FILENAME}")
+    print(f"Saved Ridge candidate: {args.output_dir / RIDGE_FILENAME}")
     return 0
 
 

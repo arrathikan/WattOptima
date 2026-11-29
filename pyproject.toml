@@ -10,7 +10,8 @@ requires-python = ">=3.11"
 
 [project.optional-dependencies]
 runtime = ["scikit-learn>=1.5,<2"]
-test = ["pytest>=8", "wattoptima[runtime]"]
+ui = ["streamlit>=1.50,<2", "wattoptima[runtime]"]
+test = ["pytest>=8", "wattoptima[ui]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
