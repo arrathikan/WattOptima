@@ -125,9 +125,10 @@ def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candid
     assert app.title[0].value == "WattOptima Runtime Predictor"
     assert app.selectbox(key="sample").value == GENERATED
     assert "Bundled TXT · ZIP 1, 6, 9" in app.selectbox(key="sample").options
-    assert app.radio(key=f"level:{GENERATED}").options == ["6"]
+    assert app.radio(key=f"level:{GENERATED}").options == ["6 · Balanced"]
     assert app.radio(key=f"level:{GENERATED}").disabled
     assert any("This sample was benchmarked at level 6." in caption.value for caption in app.caption)
+    assert any("Level 6 balances compression time and ZIP size." in caption.value for caption in app.caption)
     assert any("100,000,000 bytes" in caption.value for caption in app.caption)
     app.text_input(key="cpu_model").set_value("Unseen CPU")
     app.selectbox(key="cpu_architecture").select("arm64")
@@ -143,8 +144,10 @@ def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candid
     assert app.metric[0].value == f"{expected['predicted_runtime_seconds']:.7g} s"
     assert any("Ridge regression · zip-runtime-v1" in caption.value for caption in app.caption)
     app.selectbox(key="sample").select("wattoptima-txt-v1").run()
-    assert app.radio(key="level:wattoptima-txt-v1").options == ["1", "6", "9"]
+    assert app.radio(key="level:wattoptima-txt-v1").options == ["1 · Fast", "6 · Balanced", "9 · Smaller ZIP"]
     assert not app.radio(key="level:wattoptima-txt-v1").disabled
+    assert any("Level 1 favors speed" in caption.value and "Level 9 aims for a smaller ZIP" in caption.value
+               for caption in app.caption)
     assert app.session_state["last_prediction"]["prediction"] == expected
     assert any("Generated 100 MB · ZIP level 6" in markdown.value for markdown in app.markdown)
     app.radio(key="level:wattoptima-txt-v1").set_value(9)
