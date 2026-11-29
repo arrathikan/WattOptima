@@ -10,7 +10,9 @@ from pathlib import Path
 from statistics import median, median_high, median_low
 from tempfile import TemporaryDirectory
 
-from .benchmark_schema import IDENTIFIERS
+from .benchmark_schema import (
+    GENERATED_BENCHMARK, GENERATED_HASHES, IDENTIFIERS, generated_input_fields, matches_size_baseline,
+)
 from .benchmarks import DEFAULT_OUTPUT_DIR as PROCESSED_DIR
 from .benchmarks import RUNS_FILENAME, positive_int, valid_float
 from .carbon import COUNTRY, FACTOR_FIELDS, UNIT
@@ -22,16 +24,8 @@ ESTIMATES_FILENAME = "carbon_estimates.csv"
 SUMMARY_FILENAME = "analysis_summary.json"
 
 # The same deterministic 100 MB sample recipe is used by collector v2 and v3.
-BASELINE = {
-    "benchmark_version": "zip-deflate-v1", "sample_version": "mixed-shake256-v1",
-    "seed": "20260413", "input_bytes": "100000000", "compression_method": "ZIP_DEFLATED",
-    "compression_level": "6",
-}
-BASELINE_INPUT_ID = "mixed-shake256-v1:20260413:100000000"
-BASELINE_SHA256 = "dd5eebcddd5ab83dec466695c2a346fe363b60cfe647b961b7423bc1d518f61f"
-BASELINE_INPUT_FIELDS = {
-    "benchmark_group": "size_baseline", "input_type": "generated", "input_id": BASELINE_INPUT_ID,
-}
+COMPARISON_INPUT_BYTES = 100_000_000
+BASELINE = {**GENERATED_BENCHMARK, "input_bytes": str(COMPARISON_INPUT_BYTES), "compression_level": "6"}
 REPETITIONS = {"1", "2", "3"}
 RUN_FIELDS = (*IDENTIFIERS, *BASELINE, "schema_version", "repetition", "status", "runtime_seconds")
 WORKLOAD_FIELDS = (*BASELINE, "benchmark_group", "input_id", "input_type", "input_sha256")
@@ -86,24 +80,11 @@ def recorded_value(rows: list[dict[str, str]], field: str) -> str:
     return values.pop() if len(values) == 1 else "mixed"
 
 
-def matches_baseline(row: dict[str, str]) -> bool:
-    if any(row.get(field) != expected for field, expected in BASELINE.items()):
-        return False
-    if row.get("input_sha256", "").lower() not in ("", BASELINE_SHA256):
-        return False
-    if row["schema_version"] == "2":
-        # The v2 exporter omits the v3 input fields.
-        return all(row.get(field, "") in ("", value) for field, value in BASELINE_INPUT_FIELDS.items())
-    return row["schema_version"] == "3" and all(
-        row.get(field) == value for field, value in BASELINE_INPUT_FIELDS.items()
-    )
-
-
 def compare_devices(sessions: dict[str, list[dict]]) -> tuple[list[dict], list[dict]]:
     qualifying = defaultdict(list)
     exclusions = []
     for session_id, rows in sorted(sessions.items()):
-        baseline_runs = [row for row in rows if matches_baseline(row)]
+        baseline_runs = [row for row in rows if matches_size_baseline(row, COMPARISON_INPUT_BYTES)]
         successful = [
             row for row in baseline_runs
             if row["status"] == "succeeded" and valid_float(row["runtime_seconds"], positive=True)
@@ -282,7 +263,10 @@ def analyze(
 
     summary = {
         "runs_file": runs_path.name,
-        "comparison_workload": {**BASELINE, **BASELINE_INPUT_FIELDS, "input_sha256": BASELINE_SHA256},
+        "comparison_workload": {
+            **BASELINE, **generated_input_fields(COMPARISON_INPUT_BYTES),
+            "input_sha256": GENERATED_HASHES[COMPARISON_INPUT_BYTES],
+        },
         "comparison_interpretation": "Observed benchmark performance under the recorded conditions.",
         "totals": {
             "input_runs": len(rows), "input_devices": len({row["device_id"] for row in rows}),

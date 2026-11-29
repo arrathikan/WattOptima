@@ -21,6 +21,43 @@ REQUIRED_COLUMNS = frozenset((
 V3_COLUMNS = ("benchmark_group", "input_id", "input_type")
 STATUSES = ("succeeded", "failed", "cancelled")
 
+GENERATED_BENCHMARK = {
+    "benchmark_version": "zip-deflate-v1", "sample_version": "mixed-shake256-v1",
+    "seed": "20260413", "compression_method": "ZIP_DEFLATED",
+}
+GENERATED_HASHES = {
+    25_000_000: "68ed3fc9202c8cf19d16eef5fc94a29c28654ce3ea8320dee58a03283ba6fffc",
+    100_000_000: "dd5eebcddd5ab83dec466695c2a346fe363b60cfe647b961b7423bc1d518f61f",
+    250_000_000: "383579bd0c974e1d0801feed75d71edd5ba588bd0d83f6153d5986c66be5d617",
+}
+BUNDLED_INPUTS = {
+    "wattoptima-txt-v1": ("txt", 480_000, "112a2045b3b8805cc009ac2b73338dac09a665be04ffa46f25321dfa203c75fa"),
+    "wattoptima-csv-v1": ("csv", 313_352, "2f7d54646b3a54d6fba3f6cae93392323039ef2da97eb60831c8a64398d8da5b"),
+    "wattoptima-jpeg-v1": ("jpg", 144_638, "99ecbf3825e167473d3115ee0b405a587ad7a463ce55e2c2f503079095737399"),
+}
+
+
+def generated_input_fields(input_bytes: int) -> dict[str, str]:
+    return {
+        "benchmark_group": "size_baseline", "input_type": "generated",
+        "input_id": f"{GENERATED_BENCHMARK['sample_version']}:{GENERATED_BENCHMARK['seed']}:{input_bytes}",
+    }
+
+
+def matches_size_baseline(row: dict[str, str], input_bytes: int) -> bool:
+    if input_bytes not in GENERATED_HASHES:
+        return False
+    if any(row.get(field) != value for field, value in GENERATED_BENCHMARK.items()):
+        return False
+    if row.get("input_bytes") != str(input_bytes) or row.get("compression_level") != "6":
+        return False
+    if row.get("input_sha256", "").lower() not in ("", GENERATED_HASHES[input_bytes]):
+        return False
+    expected = generated_input_fields(input_bytes)
+    if row["schema_version"] == "2":
+        return all(row.get(field, "") in ("", value) for field, value in expected.items())
+    return row["schema_version"] == "3" and all(row.get(field) == value for field, value in expected.items())
+
 
 class Combination(NamedTuple):
     benchmark_group: str
@@ -46,12 +83,12 @@ def combination(values: dict[str, str]) -> Combination:
 
 BASELINE = frozenset(
     Combination("size_baseline", str(size), "ZIP_DEFLATED", 6, repetition)
-    for size in (25_000_000, 100_000_000, 250_000_000)
+    for size in GENERATED_HASHES
     for repetition in range(1, 4)
 )
 FILE_COMPARISONS = frozenset(
-    Combination("file_level_comparison", input_label, "ZIP_DEFLATED", level, repetition)
-    for input_label in ("txt:wattoptima-txt-v1", "csv:wattoptima-csv-v1", "jpg:wattoptima-jpeg-v1")
+    Combination("file_level_comparison", f"{kind}:{input_id}", "ZIP_DEFLATED", level, repetition)
+    for input_id, (kind, _, _) in BUNDLED_INPUTS.items()
     for level in (1, 6, 9)
     for repetition in range(1, 4)
 )

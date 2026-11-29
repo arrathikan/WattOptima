@@ -15,9 +15,19 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["analyze"]:
         return analyze_main(argv[1:])
+    if argv and argv[0] in {"train-runtime", "predict-runtime"}:
+        try:
+            from .runtime import predict_main, train_main
+        except ModuleNotFoundError as exc:
+            if exc.name != "sklearn":
+                raise
+            print("Install the runtime extra with python -m pip install -e '.[runtime]'.", file=sys.stderr)
+            return 2
+        command = train_main if argv[0] == "train-runtime" else predict_main
+        return command(argv[1:])
     parser = argparse.ArgumentParser(
         description="Import WattOptima benchmark exports.",
-        epilog="Run python -m wattoptima analyze --help for benchmark analysis.",
+        epilog="For other commands, use analyze, train-runtime, or predict-runtime with --help.",
     )
     parser.add_argument("--benchmark-dir", type=Path, default=DEFAULT_BENCHMARK_DIR,
                         help="folder with collector CSVs (default: %(default)s)")

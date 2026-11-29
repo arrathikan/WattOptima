@@ -1,0 +1,15 @@
+{
+  "workload": {
+    "input_id": "mixed-shake256-v1:20260413:100000000",
+    "compression_level": 6
+  },
+  "laptop": {
+    "cpu_model": "Apple M2",
+    "cpu_architecture": "arm64",
+    "logical_core_count": 8,
+    "total_ram_bytes": 17179869184,
+    "os": "macOS",
+    "power_source": "battery",
+    "power_mode": "low_power_off"
+  }
+}

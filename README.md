@@ -281,6 +281,46 @@ Use `--runs-file` to change the default input, `data/processed/benchmark_runs.cs
 
 A performance-only run replaces any previous estimates with a header-only carbon CSV. If an explicitly supplied factor file is invalid or missing, the command reports the error, writes the performance results and a header-only carbon CSV, and exits with code 2.
 
+### Train and use the ZIP runtime predictor
+
+After importing benchmark CSVs, run these commands from the repository root on macOS.
+
+```bash
+.venv/bin/python -m pip install -e '.[runtime]'
+.venv/bin/python -m wattoptima train-runtime
+.venv/bin/python -m wattoptima predict-runtime --input-file examples/runtime_prediction.json
+```
+
+Training reads `data/processed/benchmark_runs.csv`. Use `--runs-file` for another processed CSV or `--output-dir` for a different model folder. The default output is `data/models/runtime/`. If you change it, pass the bundle path with `predict-runtime --model-file`. The trainer works with v2 size-baseline and v3 size-baseline and bundled-file runs. It uses pre-compression workload and laptop details. Each example represents the median of the usable repetitions for a session, configuration, and recorded power condition.
+
+The [example prediction JSON](examples/runtime_prediction.json) requests the 100 MB generated benchmark at level 6. Edit the laptop fields for your machine. Optional hardware fields accept `null` or can be omitted. `total_ram_bytes` is in bytes.
+
+```json
+{
+  "workload": {
+    "input_id": "mixed-shake256-v1:20260413:100000000",
+    "compression_level": 6
+  },
+  "laptop": {
+    "cpu_model": "Apple M2",
+    "cpu_architecture": "arm64",
+    "logical_core_count": 8,
+    "total_ram_bytes": 17179869184,
+    "os": "macOS",
+    "power_source": "battery",
+    "power_mode": "low_power_off"
+  }
+}
+```
+
+Prediction returns seconds and the selected predictor. It accepts only configurations present in the fitted bundle. Use bundles you trained locally in the same scikit-learn environment.
+
+- `evaluation_report.json` records dataset readiness, incomplete groups, per-device results, separate workload-group metrics, and predictor selection. MAE is the mean absolute error in seconds for a held-out laptop. Macro MAE averages those laptop-level errors with equal weight. A baseline fallback uses the overall training-fold median when that fold lacks the requested configuration.
+- `held_out_predictions.csv` includes the observed runtime, both predictions, repetition counts, and baseline fallback flags for each held-out example.
+- `runtime_model.pkl` stores the selected predictor fitted on all eligible examples, with its feature schema, units, supported configurations, and version.
+
+Each evaluation fold holds out one entire device. Two-device evaluation is exploratory and estimates performance only for the recorded ZIP workloads and conditions. With fewer than two eligible devices the trainer writes a data-readiness report and a header-only predictions CSV, and removes any previous model from that output folder.
+
 ### Run the tests
 
 ```bash
