@@ -66,6 +66,40 @@ def test_cli_accepts_benchmark_and_ember_paths_independently(tmp_path, inputs):
     assert factor_path.read_bytes() == snapshot
 
 
+@pytest.mark.parametrize("include_carbon", [False, True])
+def test_editable_import_script_runs_without_arguments(tmp_path, inputs, include_carbon):
+    benchmarks, carbon = inputs
+    project = tmp_path / "project"
+    project.mkdir()
+    script = project / "import_data.py"
+    settings = (ROOT / script.name).read_text()
+    settings = settings.replace('BENCHMARK_DIR = "data/raw/benchmarks"', f"BENCHMARK_DIR = {str(benchmarks)!r}")
+    if include_carbon:
+        settings = settings.replace('CARBON_FILE = ""', f"CARBON_FILE = {str(carbon)!r}")
+        settings = settings.replace("CARBON_YEAR = 2025", "CARBON_YEAR = 2024")
+    script.write_text(settings)
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "2 sessions, 45 unique runs" in result.stdout
+    output = project / "data" / "processed"
+    assert (output / "benchmark_runs.csv").is_file()
+    assert (output / "validation_report.json").is_file()
+    factor = output / "sri_lanka_carbon_factor.csv"
+    assert factor.exists() == include_carbon
+    if include_carbon:
+        with factor.open(newline="") as source:
+            row, = csv.DictReader(source)
+        assert row["year"] == "2024"
+        assert row["intensity"] == "350.123"
+
+
 @pytest.mark.parametrize(("year", "message"), [
     (2025, "2025 is missing"), (2023, "2023 has no usable emissions intensity"),
 ])
