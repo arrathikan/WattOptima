@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -73,10 +74,13 @@ def test_editable_import_script_runs_without_arguments(tmp_path, inputs, include
     project.mkdir()
     script = project / "import_data.py"
     settings = (ROOT / script.name).read_text()
-    settings = settings.replace('BENCHMARK_DIR = "data/raw/benchmarks"', f"BENCHMARK_DIR = {str(benchmarks)!r}")
-    if include_carbon:
-        settings = settings.replace('CARBON_FILE = ""', f"CARBON_FILE = {str(carbon)!r}")
-        settings = settings.replace("CARBON_YEAR = 2025", "CARBON_YEAR = 2024")
+    for name, value in {
+        "BENCHMARK_DIR": str(benchmarks),
+        "CARBON_FILE": str(carbon) if include_carbon else "",
+        "CARBON_YEAR": 2024,
+    }.items():
+        settings, count = re.subn(rf"^{name} = .*$", lambda _: f"{name} = {value!r}", settings, flags=re.MULTILINE)
+        assert count == 1
     script.write_text(settings)
     result = subprocess.run(
         [sys.executable, str(script)],
