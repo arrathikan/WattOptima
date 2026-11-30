@@ -1,4 +1,5 @@
 import csv
+import json
 import pickle
 from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
@@ -8,7 +9,10 @@ from shutil import copyfile
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from wattoptima.runtime import MODEL_FILENAME, RIDGE_FILENAME, load_bundle, predict_runtime, train_runtime
+from wattoptima.runtime import (
+    MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME, RIDGE_FILENAME,
+    load_bundle, predict_runtime, train_runtime,
+)
 from wattoptima.runtime_demo import (
     DEFAULT_TIMEZONE, MODEL_PATH_ENV, deadline_at, gib_to_bytes, latest_estimated_start,
     load_ridge_bundle, make_request, supported_samples,
@@ -220,3 +224,67 @@ def test_app_renders_submitted_deadline_with_timezone_and_margin(candidates, mon
     assert any("Latest estimated start" in markdown.value for markdown in app.markdown)
     assert any("Asia/Colombo · 42 s safety margin" in caption.value for caption in app.caption)
     assert app.session_state["last_prediction"]["prediction"]["predictor"] == "ridge"
+
+
+def test_held_out_demo_reveals_only_recorded_results_for_the_active_selection(candidates, tmp_path, monkeypatch):
+    project, bundle_folder = candidates
+    for name in (REPORT_FILENAME, PREDICTIONS_FILENAME):
+        copyfile(bundle_folder / name, tmp_path / name)
+    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / RIDGE_FILENAME))
+
+    def unexpected_inference(*args, **kwargs):
+        pytest.fail("Held-out comparisons must use recorded predictions.")
+
+    monkeypatch.setattr("wattoptima.runtime.predict_runtime", unexpected_inference)
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    app.radio(key="prediction_mode").set_value("Held-out laptop demo").run()
+    assert not app.exception and not app.error
+    assert app.selectbox(key="held_out_laptop").value == "device-a"
+    with (tmp_path / PREDICTIONS_FILENAME).open(newline="") as source:
+        recorded = [row for row in csv.DictReader(source) if row["held_out_device_id"] == "device-a"]
+    row = recorded[0]
+    observed, ridge, baseline = (
+        float(row[field]) for field in ("observed_runtime_seconds", "ridge_prediction_seconds", "baseline_prediction_seconds")
+    )
+    assert [(metric.label, metric.value) for metric in app.metric] == [
+        ("Recorded Ridge prediction", f"{ridge:.7g} s"),
+        ("Recorded baseline prediction", f"{baseline:.7g} s"),
+    ]
+    app.button[0].click().run()
+    assert [(metric.label, metric.value) for metric in app.metric][2:] == [
+        ("Observed median", f"{observed:.7g} s"),
+        ("Ridge absolute error", f"{abs(ridge - observed):.7g} s"),
+        ("Baseline absolute error", f"{abs(baseline - observed):.7g} s"),
+    ]
+    assert any("median of 3 successful repetitions" in caption.value for caption in app.caption)
+
+    app.selectbox(key="held_out_workload:device-a").select(1).run()
+    assert len(app.metric) == 2
+    app.selectbox(key="held_out_workload:device-a").select(0).run()
+    assert len(app.metric) == 2
+    app.button[0].click().run()
+    app.selectbox(key="held_out_laptop").select("device-b").run()
+    assert len(app.metric) == 2
+    app.selectbox(key="held_out_laptop").select("device-a").run()
+    assert len(app.metric) == 2
+
+
+@pytest.mark.parametrize(("case", "problem"), [
+    ("different_run", "refer to different runs"),
+    ("device_overlap", "other laptops as its training set"),
+])
+def test_held_out_demo_rejects_invalid_evaluation_provenance(candidates, tmp_path, monkeypatch, case, problem):
+    project, folder = candidates
+    copyfile(folder / PREDICTIONS_FILENAME, tmp_path / PREDICTIONS_FILENAME)
+    report = json.loads((folder / REPORT_FILENAME).read_text())
+    if case == "different_run":
+        report["training_run_id"] = "another-run"
+    else:
+        fold = report["evaluation"]["per_device"][0]
+        fold["training_device_ids"] = [fold["held_out_device_id"]]
+    (tmp_path / REPORT_FILENAME).write_text(json.dumps(report))
+    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / RIDGE_FILENAME))
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    app.radio(key="prediction_mode").set_value("Held-out laptop demo").run()
+    assert not app.exception and problem in app.error[0].value
+    assert not app.metric and not app.button
