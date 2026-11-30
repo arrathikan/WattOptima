@@ -228,12 +228,12 @@ git clone https://github.com/arrathikan/WattOptima.git
 cd WattOptima
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
-mkdir -p data/raw/benchmarks
+mkdir -p "$HOME/Desktop/WattOptima/WattOptima-Benchmark-Results"
 ```
 
 ### Import benchmark CSVs
 
-Place the original CSVs your friends exported from the WattOptima Benchmark Collector in `data/raw/benchmarks/`, or open [import_data.py](import_data.py) and set `BENCHMARK_DIR` to the folder on your Mac. The importer preserves the originals and supports both the nine-run v2 and 36-run v3 collector formats.
+Place the original CSVs your friends exported from the WattOptima Benchmark Collector in `~/Desktop/WattOptima/WattOptima-Benchmark-Results/`. To use another folder, set `BENCHMARK_DIR` in [import_data.py](import_data.py). The importer preserves the originals and supports both the nine-run v2 and 36-run v3 collector formats.
 
 ```bash
 .venv/bin/python import_data.py
@@ -251,7 +251,7 @@ The command writes reviewable results when some inputs fail validation and exits
 To include an Ember annual electricity export, set `CARBON_FILE` to the CSV path and `CARBON_YEAR` to the year you want in [import_data.py](import_data.py), then run the same command. For example, your settings could look like this.
 
 ```python
-BENCHMARK_DIR = "~/WattOptima-Benchmark-Results"
+BENCHMARK_DIR = "~/Desktop/WattOptima/WattOptima-Benchmark-Results"
 CARBON_FILE = "~/Downloads/release_generation_yearly_global.csv"
 CARBON_YEAR = 2025
 ```

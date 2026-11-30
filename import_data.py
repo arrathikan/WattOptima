@@ -5,7 +5,7 @@ from pathlib import Path
 from wattoptima.__main__ import main
 
 # Paste the path to the folder containing the benchmark CSVs.
-BENCHMARK_DIR = "data/raw/benchmarks"
+BENCHMARK_DIR = "~/Desktop/WattOptima/WattOptima-Benchmark-Results"
 
 # Paste the path to the Ember CSV, or leave this empty for benchmark-only imports.
 CARBON_FILE = ""
