@@ -339,6 +339,8 @@ Open `http://127.0.0.1:8501`. Streamlit reads `data/models/runtime/runtime_ridge
 3. Click **Predict Runtime**. The result shows seconds, the submitted workload, and the Ridge model version. Expand **Submitted laptop details** to review what produced that result.
 4. For an optional latest-start estimate, enter a deadline date and time and set a safety margin in seconds. The default timezone is **Asia/Colombo** and the default margin is **60 seconds**. The app subtracts the predicted duration and margin from the deadline.
 
+Select **Held-out laptop demo** to compare the Ridge and median-baseline predictions recorded during leave-one-device-out evaluation. Pick a laptop and workload, then click **Reveal actual runtime** to see the observed median and both absolute errors. The app reads `held_out_predictions.csv` and `evaluation_report.json` from the model directory. Changing the laptop or workload hides the observed result until you reveal it again.
+
 ### Run the tests
 
 ```bash

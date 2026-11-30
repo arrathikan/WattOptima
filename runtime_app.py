@@ -1,11 +1,13 @@
 """Local Streamlit entry point for the WattOptima Ridge predictor."""
 
 import os
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 import streamlit as st
 
+from wattoptima.held_out_demo import load_comparisons
 from wattoptima.runtime import DEFAULT_OUTPUT_DIR, RIDGE_FILENAME, predict_runtime
 from wattoptima.runtime_demo import (
     DEFAULT_MARGIN_SECONDS, DEFAULT_TIMEZONE, FILE_TYPES, MODEL_PATH_ENV,
@@ -128,16 +130,10 @@ def render_result(submitted):
             st.text(f"{LAPTOP_LABELS[field]}: {displayed}")
 
 
-def main():
-    st.set_page_config(page_title=TITLE, layout="wide")
-    st.html(PROJECT_DIR / ".streamlit" / "runtime_demo.css")
-    with st.container(key="runtime_header", border=True):
-        st.title(TITLE)
-        st.write("Estimate ZIP compression time from WattOptima benchmarks and your laptop's specifications.")
+def render_manual(model_path):
     bundle, samples, categories = None, {}, {}
     try:
-        path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH).expanduser()
-        candidate = load_ridge_bundle(path)
+        candidate = load_ridge_bundle(model_path.expanduser())
         samples = supported_samples(candidate)
         categories = training_categories(candidate)
         bundle = candidate
@@ -204,6 +200,74 @@ def main():
                     st.caption(f"Trained on {training['devices']} laptops and {training['examples']} benchmark examples.")
                     if training["evidence_scope"] == "exploratory_two_devices":
                         st.caption("The two-laptop evaluation is exploratory.")
+
+
+def reset_reveal():
+    st.session_state.pop("revealed_comparison", None)
+
+
+def render_held_out(model_path):
+    st.subheader("Held-out laptop comparison")
+    try:
+        run_id, by_device = load_comparisons(model_path.expanduser().parent)
+    except (OSError, ValueError, RuntimeError) as exc:
+        st.error(f"Held-out results unavailable. {exc}")
+        st.code(".venv/bin/python -m wattoptima train-runtime", language="bash")
+        return
+
+    labels = {device: f"Laptop {index} · {device[:8]}" for index, device in enumerate(by_device, 1)}
+    laptop = st.selectbox(
+        "Held-out laptop", list(by_device), format_func=labels.__getitem__,
+        key="held_out_laptop", on_change=reset_reveal,
+    )
+    rows = by_device[laptop]
+    label_counts = Counter(row.label for row in rows)
+
+    def workload_label(index):
+        row = rows[index]
+        if label_counts[row.label] == 1:
+            return row.label
+        return f"{row.label} · Session {row.session_id[:8]} · {row.power_source} / {row.power_mode}"
+
+    selected = st.selectbox(
+        "Benchmark workload", range(len(rows)), format_func=workload_label,
+        key=f"held_out_workload:{laptop}", on_change=reset_reveal,
+    )
+    row = rows[selected]
+    st.caption(f"Recorded in run {run_id[:8]} with this laptop held out and {len(by_device) - 1} other laptops used for training.")
+    ridge, baseline = st.columns(2)
+    ridge.metric("Recorded Ridge prediction", f"{row.ridge_seconds:.7g} s")
+    baseline.metric("Recorded baseline prediction", f"{row.baseline_seconds:.7g} s")
+    if row.baseline_fallback:
+        st.caption("The baseline used the overall training-fold median for this workload.")
+
+    selection = (run_id, laptop, selected)
+    if st.button("Reveal actual runtime", type="primary"):
+        st.session_state.revealed_comparison = selection
+    if st.session_state.get("revealed_comparison") == selection:
+        st.subheader("Observed runtime and absolute errors")
+        st.caption(f"The observed target is the median of {row.repetitions} successful repetitions.")
+        actual, ridge_error, baseline_error = st.columns(3)
+        actual.metric("Observed median", f"{row.observed_seconds:.7g} s")
+        ridge_error.metric("Ridge absolute error", f"{abs(row.ridge_seconds - row.observed_seconds):.7g} s")
+        baseline_error.metric("Baseline absolute error", f"{abs(row.baseline_seconds - row.observed_seconds):.7g} s")
+
+
+def main():
+    st.set_page_config(page_title=TITLE, layout="wide")
+    st.html(PROJECT_DIR / ".streamlit" / "runtime_demo.css")
+    with st.container(key="runtime_header", border=True):
+        st.title(TITLE)
+        st.write("Estimate ZIP compression time from WattOptima benchmarks and your laptop's specifications.")
+    mode = st.radio(
+        "Prediction mode", ("Manual prediction", "Held-out laptop demo"),
+        horizontal=True, key="prediction_mode", on_change=reset_reveal,
+    )
+    model_path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH)
+    if mode == "Held-out laptop demo":
+        render_held_out(model_path)
+    else:
+        render_manual(model_path)
 
 
 if __name__ == "__main__":
