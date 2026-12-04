@@ -2,15 +2,11 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .runtime_data import Workload, category
 
 MODEL_PATH_ENV = "WATTOPTIMA_CATBOOST_MODEL"
-DEFAULT_TIMEZONE = "Asia/Colombo"
-DEFAULT_MARGIN_SECONDS = 60
 BYTES_PER_GIB = 2**30
 FILE_TYPES = {"generated": "Generated data", "txt": "TXT", "csv": "CSV", "jpg": "JPEG"}
 
@@ -95,37 +91,3 @@ def make_request(
             "os": os, "power_source": power_source, "power_mode": power_mode,
         },
     }
-
-
-def deadline_at(day: date | None, clock: time | None, timezone_name: str) -> datetime | None:
-    if day is None and clock is None:
-        return None
-    if day is None or clock is None:
-        raise ValueError("Enter both a deadline date and time, or leave both blank.")
-    try:
-        zone = ZoneInfo(timezone_name.strip())
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError("Enter an IANA timezone such as Asia/Colombo.") from exc
-    local = datetime.combine(day, clock)
-    candidates = {
-        local.replace(tzinfo=zone, fold=fold).astimezone(UTC)
-        for fold in (0, 1)
-    }
-    valid = [instant for instant in candidates if instant.astimezone(zone).replace(tzinfo=None) == local]
-    if len(valid) != 1:
-        raise ValueError("That deadline time is ambiguous or unavailable in this timezone. Choose another time.")
-    return valid[0].astimezone(zone)
-
-
-def latest_estimated_start(
-    deadline: datetime, duration_seconds: float, margin_seconds: float, *, now: datetime,
-) -> tuple[datetime, bool]:
-    if deadline.utcoffset() is None or now.utcoffset() is None:
-        raise ValueError("The deadline and current time must include a timezone.")
-    if not isfinite(duration_seconds) or duration_seconds <= 0 or not isfinite(margin_seconds) or margin_seconds < 0:
-        raise ValueError("Enter a nonnegative safety margin in seconds for the deadline estimate.")
-    try:
-        latest = deadline.astimezone(UTC) - timedelta(seconds=duration_seconds + margin_seconds)
-    except OverflowError as exc:
-        raise ValueError("The predicted duration and safety margin exceed the supported deadline range.") from exc
-    return latest.astimezone(deadline.tzinfo), latest <= now.astimezone(UTC)

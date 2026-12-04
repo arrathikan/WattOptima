@@ -326,20 +326,19 @@ Each evaluation fold holds out one entire device. Two-device evaluation is explo
 
 ### Open the local prediction and evaluation demo
 
-From the repository root on macOS, install the UI extra, train the CatBoost model, and generate the evaluation files from your processed benchmarks. Run `python3 -m venv .venv` first if the environment is missing. The training command writes both the live bundle and the held-out evaluation files.
+From the repository root on macOS, launch Streamlit using your existing CatBoost bundle and held-out evaluation files.
 
 ```bash
-.venv/bin/python -m pip install -e '.[ui]'
-.venv/bin/python -m wattoptima train-runtime
 .venv/bin/python -m streamlit run runtime_app.py
 ```
+
+For a first-time setup, run `python3 -m venv .venv` and `.venv/bin/python -m pip install -e '.[ui]'`. If you need the model or evaluation files, follow the [training steps](#train-and-use-the-catboost-zip-runtime-predictor).
 
 Open `http://127.0.0.1:8501`. Streamlit and the CLI both load `data/models/runtime/runtime_catboost.pkl`. If you trained to a different folder, set `WATTOPTIMA_CATBOOST_MODEL` to that bundle's path before launching Streamlit. With uv, you can install from the checked-in dependency lock using `uv sync --locked --extra ui`.
 
 1. Choose **Generated 100 MB** for the level-6 baseline. Choose a bundled TXT, CSV, or JPEG to compare levels 1, 6, and 9 where the fitted model supports them. Level 1 favors speed, level 6 balances speed and ZIP size, and level 9 aims for a smaller ZIP. The form shows the exact byte count.
 2. Enter at least one hardware detail, such as CPU model, CPU architecture, logical core count, or RAM. For a more complete example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**. If your architecture is missing from the dropdown, type it and press **Enter**.
 3. Click **Predict Runtime** to see the estimate, the submitted workload, and the CatBoost model version. The form displays predictions under one second in milliseconds. Expand **Submitted laptop details** to review the inputs. The CLI returns seconds.
-4. For an optional latest-start estimate, enter a deadline date and time and set a safety margin in seconds. The default timezone is **Asia/Colombo** and the default margin is **60 seconds**. The app subtracts the predicted duration and margin from the deadline.
 
 Select **How accurate is it?** to see per-laptop and overall errors for CatBoost, Ridge, and the workload-median baseline in seconds and milliseconds. The overall mean absolute error (MAE) gives every laptop equal weight. The app marks the lowest error, including ties, and uses the all-laptop CatBoost model for manual predictions.
 

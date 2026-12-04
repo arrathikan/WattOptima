@@ -3,7 +3,6 @@ import json
 import pickle
 import subprocess
 import sys
-from datetime import UTC, date, datetime, time, timedelta
 from math import exp, log
 from pathlib import Path
 from shutil import copyfile
@@ -17,10 +16,7 @@ from wattoptima.runtime import (
     CATBOOST_FEATURES, CATBOOST_FILENAME, MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME, RIDGE_FILENAME,
     TRAIN_COMMAND, load_bundle, load_catboost_bundle, predict_runtime, train_runtime,
 )
-from wattoptima.runtime_demo import (
-    DEFAULT_TIMEZONE, MODEL_PATH_ENV, deadline_at, gib_to_bytes, latest_estimated_start,
-    make_request, supported_samples,
-)
+from wattoptima.runtime_demo import MODEL_PATH_ENV, gib_to_bytes, make_request, supported_samples
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = "mixed-shake256-v1:20260413:100000000"
@@ -141,6 +137,10 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     assert not app.exception
     assert app.title[0].value == "WattOptima Runtime Predictor"
     assert app.subheader[0].value == "Predict ZIP runtime for supported benchmark files"
+    assert not app.date_input and not app.time_input
+    assert all("deadline" not in item.label.lower() for item in [*app.expander, *app.button])
+    assert {item.label for item in app.text_input} == {"CPU model"}
+    assert {item.label for item in app.number_input} == {"Logical CPU cores", "Installed RAM (GiB)"}
     assert app.selectbox(key="sample").value == GENERATED
     assert "Bundled TXT · ZIP 1, 6, 9" in app.selectbox(key="sample").options
     assert app.radio(key=f"level:{GENERATED}").options == ["6 · Balanced"]
@@ -191,6 +191,9 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     app.button[0].click().run()
     assert not app.exception and not app.error
     assert app.session_state["last_prediction"]["prediction"] == expected
+    assert set(app.session_state["last_prediction"]) == {"sample", "prediction", "laptop"}
+    assert not app.warning
+    assert all("latest estimated start" not in item.value.lower() for item in app.markdown)
     displayed, unit = app.metric[0].value.split()
     assert unit == ("ms" if direct_seconds < 1 else "s")
     assert float(displayed) / (1000 if unit == "ms" else 1) == pytest.approx(direct_seconds, rel=1e-6)
@@ -234,43 +237,6 @@ def test_app_rejects_empty_hardware_and_accepts_a_single_architecture(candidates
     assert "Enter at least one hardware detail" in app.error[0].value
     assert not app.metric
     assert "last_prediction" not in app.session_state
-
-
-def test_deadline_estimate_uses_fixed_clock_and_safety_margin():
-    deadline = deadline_at(date(2027, 1, 12), time(15, 0), DEFAULT_TIMEZONE)
-    assert deadline is not None
-    latest, passed = latest_estimated_start(
-        deadline, 0.25, 60, now=datetime(2027, 1, 12, 9, 28, tzinfo=UTC),
-    )
-    assert latest.isoformat() == "2027-01-12T14:58:59.750000+05:30"
-    assert not passed
-    assert latest_estimated_start(deadline, 0.25, 60, now=latest + timedelta(seconds=1))[1]
-    assert deadline_at(None, None, DEFAULT_TIMEZONE) is None
-    with pytest.raises(ValueError, match="both a deadline date and time"):
-        deadline_at(date(2027, 1, 12), None, DEFAULT_TIMEZONE)
-
-
-@pytest.mark.parametrize("day", [date(2027, 3, 14), date(2027, 11, 7)])
-def test_deadline_rejects_nonunique_local_times(day):
-    clock = time(2, 30) if day.month == 3 else time(1, 30)
-    with pytest.raises(ValueError, match="ambiguous or unavailable"):
-        deadline_at(day, clock, "America/New_York")
-
-
-def test_app_renders_submitted_deadline_with_timezone_and_margin(candidates, monkeypatch):
-    project, _ = candidates
-    monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
-    app = AppTest.from_file(project / "runtime_app.py").run()
-    assert app.text_input(key="deadline_timezone").value == "Asia/Colombo"
-    app.number_input(key="logical_core_count").set_value(8)
-    app.date_input(key="deadline_date").set_value(date(2027, 1, 12))
-    app.time_input(key="deadline_time").set_value(time(15))
-    app.number_input(key="margin").set_value(42)
-    app.button[0].click().run()
-    assert not app.exception
-    assert any("Latest estimated start" in markdown.value for markdown in app.markdown)
-    assert any("Asia/Colombo · 42 s safety margin" in caption.value for caption in app.caption)
-    assert app.session_state["last_prediction"]["prediction"]["predictor"] == "catboost"
 
 
 def test_accuracy_uses_recorded_results_and_equal_laptop_weights(candidates, tmp_path, monkeypatch):

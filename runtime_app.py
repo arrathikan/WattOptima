@@ -2,7 +2,6 @@
 
 import os
 from collections import Counter
-from datetime import UTC, datetime
 from pathlib import Path
 from shlex import quote
 
@@ -13,10 +12,7 @@ from wattoptima.held_out_demo import load_comparisons
 from wattoptima.runtime import (
     CATBOOST_FILENAME, DEFAULT_OUTPUT_DIR, TRAIN_COMMAND, load_catboost_bundle, predict_runtime,
 )
-from wattoptima.runtime_demo import (
-    DEFAULT_MARGIN_SECONDS, DEFAULT_TIMEZONE, FILE_TYPES, MODEL_PATH_ENV,
-    deadline_at, latest_estimated_start, make_request, supported_samples,
-)
+from wattoptima.runtime_demo import FILE_TYPES, MODEL_PATH_ENV, make_request, supported_samples
 
 TITLE = "WattOptima Runtime Predictor"
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -99,22 +95,6 @@ def laptop_inputs(categories, disabled):
     }
 
 
-def deadline_inputs(disabled):
-    with st.expander("Deadline estimate (optional)"):
-        st.caption("Leave both date and time blank to skip the latest start estimate.")
-        day, clock = st.columns(2)
-        with day:
-            deadline_date = st.date_input("Deadline date", value=None, key="deadline_date", disabled=disabled)
-        with clock:
-            deadline_time = st.time_input("Deadline time", value=None, step=60, key="deadline_time", disabled=disabled)
-        timezone_name = st.text_input("Timezone", value=DEFAULT_TIMEZONE, key="deadline_timezone", disabled=disabled)
-        margin = st.number_input(
-            "Safety margin (seconds)", min_value=0, value=DEFAULT_MARGIN_SECONDS, step=1,
-            key="margin", disabled=disabled,
-        )
-    return deadline_date, deadline_time, timezone_name, margin
-
-
 def render_result(submitted):
     st.subheader("Runtime estimate")
     if submitted is None:
@@ -127,15 +107,6 @@ def render_result(submitted):
     st.caption(
         f"CatBoostRegressor · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
     )
-    if submitted["deadline"] is not None:
-        deadline = submitted["deadline"]
-        margin = submitted["margin"]
-        latest, passed = latest_estimated_start(deadline, seconds, margin, now=datetime.now(UTC))
-        st.write("**Latest estimated start**")
-        st.write(latest.isoformat(sep=" ", timespec="milliseconds"))
-        st.caption(f"Deadline {deadline:%Y-%m-%d %H:%M} · {deadline.tzinfo.key} · {margin} s safety margin")
-        if passed:
-            st.warning("The latest estimated start time has already passed.")
     with st.expander("Submitted laptop details"):
         for field, value in submitted["laptop"].items():
             labels = {"power_source": POWER_SOURCE_LABELS, "power_mode": POWER_MODE_LABELS}.get(field, {})
@@ -191,30 +162,23 @@ def render_manual(model_path):
                     hint += " Choose a sample with multiple ZIP levels to compare settings."
                 st.caption(hint)
             laptop = laptop_inputs(categories, disabled=not available)
-            day, clock, timezone_name, margin = deadline_inputs(disabled=not available)
             submitted = st.form_submit_button(
                 "Predict Runtime", type="primary", disabled=not sample, width="stretch",
             )
         if submitted and sample:
             st.session_state.pop("last_prediction", None)
             try:
-                deadline = deadline_at(day, clock, timezone_name)
                 request = make_request(sample, level, **laptop)
             except ValueError as exc:
                 st.error(str(exc))
             else:
                 try:
                     prediction = predict_runtime(bundle, request)
-                    if deadline is not None:
-                        latest_estimated_start(
-                            deadline, prediction["predicted_runtime_seconds"], margin, now=datetime.now(UTC),
-                        )
                 except (ValueError, RuntimeError) as exc:
                     st.error(f"Runtime prediction failed. {exc}")
                 else:
                     st.session_state.last_prediction = {
                         "sample": sample, "prediction": prediction, "laptop": laptop,
-                        "deadline": deadline, "margin": margin,
                     }
     with results.container(key="runtime_result", border=True):
         render_result(st.session_state.get("last_prediction"))
