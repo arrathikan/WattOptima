@@ -149,9 +149,12 @@ def test_held_out_targets_and_features_cannot_leak_into_fit(monkeypatch):
     monkeypatch.setattr(runtime, "fit_catboost", inspect_catboost_fit)
     evaluation, predictions = runtime.evaluate(build_examples(first + second + third)[0], "run")
     assert len(evaluation["per_device"]) == 3
+    device_ids = {row["held_out_device_id"] for row in predictions}
+    assert device_ids == {"first", "second", "third"}
     for fold, trained_devices in zip(evaluation["per_device"], catboost_training_devices, strict=True):
-        assert set(fold["training_device_ids"]) == trained_devices
-        assert fold["held_out_device_id"] not in fold["training_device_ids"]
+        held_out_device = fold["held_out_device_id"]
+        assert trained_devices.isdisjoint({held_out_device})
+        assert set(fold["training_device_ids"]) == trained_devices == device_ids - {held_out_device}
         assert fold["training_devices"] == 2
     assert fit_details[frozenset({"second", "third"})] == (16, {"second CPU", "third CPU"})
 
@@ -180,6 +183,38 @@ def test_baseline_fallback_uses_overall_training_fold_median():
     assert all(row["baseline_fallback"] and row["baseline_prediction_seconds"] == 0.3 for row in file_held)
     assert evaluation["by_workload_group"]["size_baseline"]["devices"] == 2
     assert evaluation["by_workload_group"]["file_level_comparison"]["devices"] == 1
+
+
+def test_reports_absolute_error_in_milliseconds_with_equal_laptop_weights(monkeypatch):
+    sizes = (25_000_000, 100_000_000, 250_000_000)
+    first = device_runs("one-workload", dict.fromkeys(sizes, 0.47))
+    first = [row for row in first if row["input_bytes"] == str(sizes[0])]
+    second = device_runs("three-workloads", dict.fromkeys(sizes, 0.62))
+    examples, _ = build_examples(first + second)
+
+    def fixed_catboost_predictions(model, inputs):
+        return [0.42 for _ in inputs]
+
+    monkeypatch.setattr(runtime, "predict_catboost", fixed_catboost_predictions)
+    evaluation, predictions = runtime.evaluate(examples, "calculation-fixture")
+    first_prediction = next(row for row in predictions if row["held_out_device_id"] == "one-workload")
+    assert first_prediction["observed_runtime_seconds"] == 0.47
+    assert first_prediction["catboost_prediction_seconds"] == 0.42
+    assert first_prediction["catboost_absolute_error_seconds"] * 1000 == pytest.approx(50)
+
+    one, three = evaluation["per_device"]
+    assert (one["held_out_examples"], three["held_out_examples"]) == (1, 3)
+    assert one["mae_milliseconds"]["catboost"] == pytest.approx(50)
+    assert three["mae_milliseconds"]["catboost"] == pytest.approx(200)
+    assert evaluation["macro_mae_milliseconds"]["catboost"] == pytest.approx(125)
+    assert evaluation["macro_mae_milliseconds"]["baseline"] == pytest.approx(150)
+
+
+def test_missing_benchmark_csv_reports_unverified_accuracy(tmp_path, capsys):
+    exit_code = runtime.train_main(["--runs-file", str(tmp_path / "missing.csv"), "--output-dir", str(tmp_path)])
+    assert exit_code == 2
+    assert "Unseen-laptop accuracy is unverified" in capsys.readouterr().err
+    assert not (tmp_path / runtime.REPORT_FILENAME).exists()
 
 
 @pytest.mark.parametrize("second_times", [(10, 10, 10), (1, 100, 1)])
@@ -214,7 +249,7 @@ def test_predicted_seconds_survive_bundle_round_trip(tmp_path, second_times):
         assert result["predicted_runtime_seconds"] == pytest.approx(10)
 
 
-def test_single_device_replaces_previous_model_and_evaluation(tmp_path):
+def test_single_device_replaces_previous_model_and_evaluation(tmp_path, capsys):
     source = tmp_path / "runs.csv"
     output = tmp_path / "model"
     write_csv(source, fixture_runs(2) + fixture_runs(3))
@@ -225,8 +260,9 @@ def test_single_device_replaces_previous_model_and_evaluation(tmp_path):
     previous_bundle = (output / runtime.CATBOOST_FILENAME).read_bytes()
 
     write_csv(source, fixture_runs(3))
-    second = runtime.train_runtime(source, output)
-    assert second == json.loads((output / runtime.REPORT_FILENAME).read_text())
+    assert runtime.train_main(["--runs-file", str(source), "--output-dir", str(output)]) == 0
+    assert "Unseen-laptop accuracy is unverified" in capsys.readouterr().out
+    second = json.loads((output / runtime.REPORT_FILENAME).read_text())
     assert first["training_run_id"] != second["training_run_id"]
     assert second["status"] == "insufficient_devices"
     assert second["dataset"]["eligible_devices"] == 1
@@ -270,6 +306,8 @@ def test_runtime_cli_with_no_ember_or_energy_columns(tmp_path):
     )
     assert trained.returncode == 0, trained.stderr
     assert "two-device evaluation is exploratory" in trained.stdout
+    assert "Held-out MAE (ms)" in trained.stdout
+    assert "Overall (equal laptop weight)" in trained.stdout
     result = subprocess.run(
         [sys.executable, "-m", "wattoptima", "predict-runtime", "--model-file",
          str(output / runtime.CATBOOST_FILENAME), "--input-file", str(ROOT / "examples/runtime_prediction.json")],
