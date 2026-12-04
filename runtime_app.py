@@ -4,7 +4,9 @@ import os
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from shlex import quote
 
+import pandas as pd
 import streamlit as st
 
 from wattoptima.held_out_demo import load_comparisons
@@ -38,6 +40,16 @@ LAPTOP_LABELS = {
     "ram_gib": "Installed RAM (GiB)", "os": "Operating system", "power_source": "Power source",
     "power_mode": "Power mode",
 }
+METHOD_LABELS = {"catboost": "CatBoost", "ridge": "Ridge", "baseline": "Workload-median baseline"}
+ACCURACY_MODE = "How accurate is it?"
+
+
+def format_ms(seconds):
+    return f"{seconds * 1000:.7g} ms"
+
+
+def format_runtime(seconds):
+    return format_ms(seconds) if seconds < 1 else f"{seconds:.7g} s"
 
 
 def category_input(field, categories, *, usual=(), labels=None, placeholder="Leave blank if unknown", disabled=False):
@@ -110,7 +122,7 @@ def render_result(submitted):
         return
     prediction = submitted["prediction"]
     seconds = prediction["predicted_runtime_seconds"]
-    st.metric("Last successful prediction", f"{seconds:.7g} s")
+    st.metric("Predicted runtime", format_runtime(seconds))
     st.write(f"{submitted['sample'].label} · ZIP level {prediction['workload']['compression_level']}")
     st.caption(
         f"CatBoostRegressor · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
@@ -133,6 +145,7 @@ def render_result(submitted):
 
 
 def render_manual(model_path):
+    st.subheader("Predict ZIP runtime for supported benchmark files")
     bundle, samples, categories = None, {}, {}
     try:
         candidate = load_catboost_bundle(model_path.expanduser())
@@ -183,13 +196,13 @@ def render_manual(model_path):
                 "Predict Runtime", type="primary", disabled=not sample, width="stretch",
             )
         if submitted and sample:
+            st.session_state.pop("last_prediction", None)
             try:
                 deadline = deadline_at(day, clock, timezone_name)
                 request = make_request(sample, level, **laptop)
             except ValueError as exc:
                 st.error(str(exc))
             else:
-                st.session_state.pop("last_prediction", None)
                 try:
                     prediction = predict_runtime(bundle, request)
                     if deadline is not None:
@@ -220,51 +233,78 @@ def reset_reveal():
     st.session_state.pop("revealed_comparison", None)
 
 
-def render_held_out(model_path):
-    st.subheader("Held-out laptop comparison")
+def render_accuracy(model_path):
+    st.subheader(ACCURACY_MODE)
+    directory = model_path.expanduser().parent
     try:
-        run_id, by_device = load_comparisons(model_path.expanduser().parent)
+        evaluation = load_comparisons(directory)
     except (OSError, ValueError, RuntimeError) as exc:
+        reset_reveal()
         st.error(f"Held-out results unavailable. {exc}")
-        st.code(TRAIN_COMMAND, language="bash")
+        command = TRAIN_COMMAND
+        if directory.resolve() != PROJECT_DIR / DEFAULT_OUTPUT_DIR:
+            command += f" --output-dir {quote(str(directory))}"
+        st.code(command, language="bash")
         return
 
-    labels = {device: f"Laptop {index} · {device[:8]}" for index, device in enumerate(by_device, 1)}
+    labels = {device: f"Laptop {index}" for index, device in enumerate(evaluation.examples, 1)}
+    count = len(labels)
+    st.write(f"Evaluated **{count} laptops**, holding out all sessions from one laptop at a time.")
+    st.caption(
+        "MAE is the mean absolute error across a laptop’s workloads. The overall MAE gives each laptop equal weight."
+    )
+    scores = {labels[device]: values for device, values in evaluation.laptop_mae_seconds.items()}
+    scores["Overall MAE"] = evaluation.macro_mae_seconds
+    st.table(pd.DataFrame.from_dict({
+        laptop: {label: f"{values[method]:.7g} s / {format_ms(values[method])}"
+                 for method, label in METHOD_LABELS.items()}
+        for laptop, values in scores.items()
+    }, orient="index"))
+    winners = ", ".join(METHOD_LABELS[method] for method in evaluation.lowest_error_methods)
+    if len(evaluation.lowest_error_methods) == 1:
+        st.write(f"**Lowest overall MAE** · {winners}")
+    else:
+        st.write(f"**Tied for lowest overall MAE** · {winners}")
+    st.caption("The manual prediction view uses the CatBoost model trained on all eligible laptops.")
+
+    st.subheader("Explore a held-out example")
     laptop = st.selectbox(
-        "Held-out laptop", list(by_device), format_func=labels.__getitem__,
+        "Held-out laptop", list(evaluation.examples), format_func=labels.__getitem__,
         key="held_out_laptop", on_change=reset_reveal,
     )
-    rows = by_device[laptop]
+    rows = evaluation.examples[laptop]
     label_counts = Counter(row.label for row in rows)
 
     def workload_label(index):
         row = rows[index]
         if label_counts[row.label] == 1:
             return row.label
-        return f"{row.label} · Session {row.session_id[:8]} · {row.power_source} / {row.power_mode}"
+        return f"{row.label} · Session {row.session_id} · {row.power_source} / {row.power_mode}"
 
     selected = st.selectbox(
         "Benchmark workload", range(len(rows)), format_func=workload_label,
         key=f"held_out_workload:{laptop}", on_change=reset_reveal,
     )
     row = rows[selected]
-    st.caption(f"Recorded in run {run_id[:8]} with this laptop held out and {len(by_device) - 1} other laptops used for training.")
-    catboost, baseline = st.columns(2)
-    catboost.metric("Recorded CatBoost prediction", f"{row.catboost_seconds:.7g} s")
-    baseline.metric("Recorded baseline prediction", f"{row.baseline_seconds:.7g} s")
+    training_laptops = "the other laptop" if count == 2 else f"the other {count - 1} laptops"
+    st.caption(f"Run {evaluation.run_id[:8]} · Predictions recorded using {training_laptops}.")
     if row.baseline_fallback:
-        st.caption("The baseline used the overall training-fold median for this workload.")
-
-    selection = (run_id, laptop, selected)
-    if st.button("Reveal actual runtime", type="primary"):
+        st.caption("Baseline fallback · This workload was missing from the training fold, so it used the overall training-fold median.")
+    results = st.empty()
+    selection = (evaluation.run_id, laptop, selected)
+    if st.button("Reveal measured runtime", type="primary"):
         st.session_state.revealed_comparison = selection
-    if st.session_state.get("revealed_comparison") == selection:
-        st.subheader("Observed runtime and absolute errors")
-        st.caption(f"The observed target is the median of {row.repetitions} successful repetitions.")
-        actual, catboost_error, baseline_error = st.columns(3)
-        actual.metric("Observed median", f"{row.observed_seconds:.7g} s")
-        catboost_error.metric("CatBoost absolute error", f"{abs(row.catboost_seconds - row.observed_seconds):.7g} s")
-        baseline_error.metric("Baseline absolute error", f"{abs(row.baseline_seconds - row.observed_seconds):.7g} s")
+    revealed = st.session_state.get("revealed_comparison") == selection
+    comparison = pd.DataFrame(
+        {"Recorded prediction": [format_runtime(row.prediction_seconds[method]) for method in METHOD_LABELS]},
+        index=list(METHOD_LABELS.values()),
+    )
+    if revealed:
+        comparison["Absolute error"] = [format_ms(row.absolute_error_seconds[method]) for method in METHOD_LABELS]
+        st.metric("Measured median runtime", format_runtime(row.observed_seconds))
+        noun = "repetition" if row.repetitions == 1 else "repetitions"
+        st.caption(f"Median of {row.repetitions} successful {noun}.")
+    results.table(comparison)
 
 
 def main():
@@ -274,12 +314,12 @@ def main():
         st.title(TITLE)
         st.write("Estimate ZIP compression time from WattOptima benchmarks and your laptop's specifications.")
     mode = st.radio(
-        "Prediction mode", ("Manual prediction", "Held-out laptop demo"),
+        "Prediction mode", ("Manual prediction", ACCURACY_MODE),
         horizontal=True, key="prediction_mode", on_change=reset_reveal,
     )
     model_path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH)
-    if mode == "Held-out laptop demo":
-        render_held_out(model_path)
+    if mode == ACCURACY_MODE:
+        render_accuracy(model_path)
     else:
         render_manual(model_path)
 
