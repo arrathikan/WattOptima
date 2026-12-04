@@ -1,22 +1,14 @@
-"""Model and form adapters for the local Ridge demo."""
+"""Model and form adapters for the local compression runtime demo."""
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
-from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sklearn.compose import ColumnTransformer
-from sklearn.exceptions import NotFittedError
-from sklearn.linear_model import Ridge
-from sklearn.pipeline import Pipeline
-from sklearn.utils.validation import check_is_fitted
+from .runtime_data import Workload, category
 
-from .runtime import load_bundle
-from .runtime_data import CATEGORICAL_FEATURES, NUMERIC_FEATURES, Workload, category, feature_schema
-
-MODEL_PATH_ENV = "WATTOPTIMA_RIDGE_MODEL"
+MODEL_PATH_ENV = "WATTOPTIMA_CATBOOST_MODEL"
 DEFAULT_TIMEZONE = "Asia/Colombo"
 DEFAULT_MARGIN_SECONDS = 60
 BYTES_PER_GIB = 2**30
@@ -42,45 +34,13 @@ class Sample:
         return f"{self.label} · ZIP {levels}"
 
 
-def load_ridge_bundle(path: Path) -> dict:
-    bundle = load_bundle(path)
-    if bundle.get("predictor") != "ridge":
-        raise ValueError(f"{path} contains the {bundle.get('predictor', 'unknown')} predictor. The demo requires Ridge.")
-    run_id = bundle.get("training_run_id")
-    if bundle.get("feature_schema") != feature_schema() or not isinstance(run_id, str) or not run_id:
-        raise ValueError(f"{path} has an incompatible runtime feature schema or training run ID.")
-    training = bundle.get("training")
-    if training is not None and (
-        not isinstance(training, dict) or type(training.get("devices")) is not int
-        or type(training.get("examples")) is not int or not isinstance(training.get("evidence_scope"), str)
-    ):
-        raise ValueError(f"{path} has incompatible Ridge training metadata.")
-    model = bundle.get("model")
-    if (
-        not isinstance(model, Pipeline) or not isinstance(model.named_steps.get("ridge"), Ridge)
-        or not isinstance(model.named_steps.get("features"), ColumnTransformer)
-    ):
-        raise ValueError(f"{path} does not contain the WattOptima Ridge pipeline.")
-    try:
-        check_is_fitted(model.named_steps["features"])
-        check_is_fitted(model.named_steps["ridge"])
-        categories = model.named_steps["features"].named_transformers_["categorical"].named_steps["encode"].categories_
-        if len(categories) != len(CATEGORICAL_FEATURES) or (
-            model.n_features_in_ != len(NUMERIC_FEATURES) + len(CATEGORICAL_FEATURES)
-        ):
-            raise ValueError(f"{path} has an incompatible Ridge pipeline.")
-    except (NotFittedError, AttributeError, KeyError) as exc:
-        raise ValueError(f"{path} does not contain a fitted WattOptima Ridge pipeline.") from exc
-    return bundle
-
-
 def supported_samples(bundle: dict) -> dict[str, Sample]:
     try:
         workloads = [Workload(**row) for row in bundle["supported_workloads"]]
     except (TypeError, KeyError) as exc:
-        raise ValueError("The Ridge bundle has invalid supported workload definitions.") from exc
+        raise ValueError("The CatBoost bundle has invalid supported workload definitions.") from exc
     if not workloads:
-        raise ValueError("The Ridge bundle contains no supported workloads.")
+        raise ValueError("The CatBoost bundle contains no supported workloads.")
     by_input = defaultdict(list)
     for workload in workloads:
         if (
@@ -90,29 +50,20 @@ def supported_samples(bundle: dict) -> dict[str, Sample]:
             or type(workload.compression_level) is not int or workload.compression_level not in (1, 6, 9)
             or workload.compression_method != "ZIP_DEFLATED"
         ):
-            raise ValueError("The Ridge bundle has an invalid supported ZIP workload.")
+            raise ValueError("The CatBoost bundle has an invalid supported ZIP workload.")
         by_input[workload.input_id].append(workload)
     samples = []
     for input_id, rows in by_input.items():
         if len({(row.input_type, row.input_bytes) for row in rows}) != 1:
-            raise ValueError(f"The Ridge bundle contains conflicting definitions for {input_id}.")
+            raise ValueError(f"The CatBoost bundle contains conflicting definitions for {input_id}.")
         levels = tuple(sorted(row.compression_level for row in rows))
         if len(levels) != len(set(levels)):
-            raise ValueError(f"The Ridge bundle repeats a compression level for {input_id}.")
+            raise ValueError(f"The CatBoost bundle repeats a compression level for {input_id}.")
         samples.append(Sample(input_id, rows[0].input_type, rows[0].input_bytes, levels))
     kind_order = tuple(FILE_TYPES)
     return {
         sample.input_id: sample
         for sample in sorted(samples, key=lambda item: (kind_order.index(item.input_type), item.input_bytes, item.input_id))
-    }
-
-
-def training_categories(bundle: dict) -> dict[str, list[str]]:
-    pipeline = bundle["model"].named_steps["features"]
-    encoder = pipeline.named_transformers_["categorical"].named_steps["encode"]
-    return {
-        field: [str(value) for value in values if value != "unknown"]
-        for field, values in zip(CATEGORICAL_FEATURES, encoder.categories_, strict=True)
     }
 
 

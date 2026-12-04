@@ -20,5 +20,6 @@ carbon_estimates.csv
 analysis_summary.json
 runtime_model.pkl
 runtime_ridge.pkl
+runtime_catboost.pkl
 evaluation_report.json
 held_out_predictions.csv

@@ -19,7 +19,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             from .runtime import predict_main, train_main
         except ModuleNotFoundError as exc:
-            if exc.name != "sklearn":
+            if exc.name not in {"catboost", "pandas", "sklearn"}:
                 raise
             print("Install the runtime extra with python -m pip install -e '.[runtime]'.", file=sys.stderr)
             return 2

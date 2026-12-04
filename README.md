@@ -73,7 +73,7 @@ WattOptima uses traditional machine learning and statistical forecasting techniq
 
 | Component | Approach |
 |---|---|
-| Runtime Prediction | Supervised Regression |
+| Runtime Prediction | CatBoost regression with Ridge and workload-median references |
 | Energy Estimation | Regression and Calibrated Estimation |
 | Carbon Forecasting | Time-Series Forecasting |
 | Workload Scheduling | Constrained Multi-Objective Optimization |
@@ -85,7 +85,7 @@ Proposed algorithms include:
 - Random Forest
 - Decision Tree
 - Gradient Boosting
-- XGBoost
+- CatBoost
 - Quantile Regression
 - ARIMA / SARIMA
 
@@ -152,7 +152,7 @@ Workloads without a feasible execution slot will be marked as unschedulable.
 
 | Layer | Technologies |
 |---|---|
-| Machine Learning | Python, Scikit-learn, XGBoost, Statsmodels |
+| Machine Learning | Python, CatBoost, scikit-learn, Statsmodels |
 | Data Engineering | Pandas, NumPy, Jupyter |
 | Explainability | SHAP |
 | Backend | Go, FastAPI |
@@ -281,9 +281,9 @@ Use `--runs-file` to change the default input, `data/processed/benchmark_runs.cs
 
 A performance-only run replaces any previous estimates with a header-only carbon CSV. If an explicitly supplied factor file is invalid or missing, the command reports the error, writes the performance results and a header-only carbon CSV, and exits with code 2.
 
-### Train and use the ZIP runtime predictor
+### Train and use the CatBoost ZIP runtime predictor
 
-After importing benchmark CSVs, run these commands from the repository root on macOS.
+Run these commands from the repository root on macOS after importing benchmark CSVs. Run `python3 -m venv .venv` first if the environment is missing.
 
 ```bash
 .venv/bin/python -m pip install -e '.[runtime]'
@@ -291,7 +291,9 @@ After importing benchmark CSVs, run these commands from the repository root on m
 .venv/bin/python -m wattoptima predict-runtime --input-file examples/runtime_prediction.json
 ```
 
-Training reads `data/processed/benchmark_runs.csv`. Use `--runs-file` for another processed CSV or `--output-dir` for a different model folder. The default output is `data/models/runtime/`. If you change it, pass the bundle path with `predict-runtime --model-file`. The trainer works with v2 size-baseline and v3 size-baseline and bundled-file runs. It uses pre-compression workload and laptop details. Each example represents the median of the usable repetitions for a session, configuration, and recorded power condition.
+Training reads `data/processed/benchmark_runs.csv`. Use `--runs-file` for another processed CSV or `--output-dir` for a different model folder. The default output is `data/models/runtime/`. If you change it, pass the path to `runtime_catboost.pkl` with `predict-runtime --model-file`. The trainer reuses v2 size-baseline and v3 size-baseline and bundled-file runs. Each example represents the median of the usable repetitions for a session, configuration, and recorded power condition.
+
+CatBoostRegressor uses log file size in bytes, ZIP level, logical core count, and RAM in bytes as numeric features. It uses named categorical columns for input type, CPU model, CPU architecture, operating system, power source, and power mode. Missing categories use the string `unknown`; missing numeric details use NaN. The model fits the natural log of runtime in seconds on CPU with a fixed seed and exponentiates each prediction once.
 
 The [example prediction JSON](examples/runtime_prediction.json) requests the 100 MB generated benchmark at level 6. Edit the laptop fields for your machine. Optional hardware fields accept `null` or can be omitted. `total_ram_bytes` is in bytes.
 
@@ -313,16 +315,16 @@ The [example prediction JSON](examples/runtime_prediction.json) requests the 100
 }
 ```
 
-Prediction returns seconds and the selected predictor. It accepts only configurations present in the fitted bundle. Use bundles you trained locally in the same scikit-learn environment.
+Prediction returns seconds, the CatBoost model version, and the training run ID. It accepts only configurations present in the fitted bundle. Load bundles you trained locally in the same CatBoost environment.
 
-- `evaluation_report.json` records dataset readiness, incomplete groups, per-device results, separate workload-group metrics, and predictor selection. MAE is the mean absolute error in seconds for a held-out laptop. Macro MAE averages those laptop-level errors with equal weight. A baseline fallback uses the overall training-fold median when that fold lacks the requested configuration.
-- `held_out_predictions.csv` includes the observed runtime, both predictions, repetition counts, and baseline fallback flags for each held-out example.
-- `runtime_model.pkl` stores the selected predictor fitted on all eligible examples, with its feature schema, units, supported configurations, and version.
-- `runtime_ridge.pkl` stores the Ridge candidate fitted on those same examples for the local demo.
+- `evaluation_report.json` records dataset readiness and compares CatBoost, Ridge, and the workload-median baseline on the same held-out laptops. MAE is the mean absolute error in seconds for one held-out laptop. Macro MAE averages the laptop-level errors with equal weight. A baseline fallback uses the overall training-fold median when that fold lacks the requested configuration.
+- `held_out_predictions.csv` contains the observed median, all three fold predictions and their absolute errors in seconds, repetition counts, and baseline fallback flags.
+- `runtime_catboost.pkl` powers the CLI and manual Streamlit form. It stores the CatBoost model trained on all eligible examples, its ordered feature definitions and units, target transform, supported configurations, and version.
+- `runtime_ridge.pkl` stores the fitted Ridge reference. `runtime_model.pkl` stores the method with the lowest held-out macro MAE, fitted on all eligible examples, for comparison.
 
 Each evaluation fold holds out one entire device. Two-device evaluation is exploratory and estimates performance only for the recorded ZIP workloads and conditions. With fewer than two eligible devices the trainer writes a data-readiness report and a header-only predictions CSV, and removes any previous model bundles from that output folder.
 
-### Open the local Ridge demo
+### Open the local CatBoost demo
 
 From the repository root on macOS, install the UI extra and train once from your processed benchmark file. Then launch Streamlit.
 
@@ -332,14 +334,14 @@ From the repository root on macOS, install the UI extra and train once from your
 .venv/bin/python -m streamlit run runtime_app.py
 ```
 
-Open `http://127.0.0.1:8501`. Streamlit reads `data/models/runtime/runtime_ridge.pkl` and uses the same Python inference code as the CLI. The CLI still defaults to the evaluation winner in `runtime_model.pkl`. To use a Ridge bundle you trained to another folder, set `WATTOPTIMA_RIDGE_MODEL` to its path before launching. The app needs only the saved bundle for prediction.
+Open `http://127.0.0.1:8501`. Streamlit and the CLI both load `data/models/runtime/runtime_catboost.pkl`. If you trained to a different folder, set `WATTOPTIMA_CATBOOST_MODEL` to that bundle's path before launching Streamlit. With uv, you can install from the checked-in dependency lock using `uv sync --locked --extra ui`.
 
 1. Choose **Generated 100 MB** for the level-6 baseline. Choose a bundled TXT, CSV, or JPEG to compare levels 1, 6, and 9 where the fitted model supports them. Level 1 favors speed, level 6 balances speed and ZIP size, and level 9 aims for a smaller ZIP. The form shows the exact byte count.
 2. Enter at least one hardware detail, such as CPU model, CPU architecture, logical core count, or RAM. For a more complete example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**. If your architecture is missing from the dropdown, type it and press **Enter**.
-3. Click **Predict Runtime**. The result shows seconds, the submitted workload, and the Ridge model version. Expand **Submitted laptop details** to review what produced that result.
+3. Click **Predict Runtime** to see the estimated seconds, the submitted workload, and the CatBoost model version. Expand **Submitted laptop details** to review the inputs.
 4. For an optional latest-start estimate, enter a deadline date and time and set a safety margin in seconds. The default timezone is **Asia/Colombo** and the default margin is **60 seconds**. The app subtracts the predicted duration and margin from the deadline.
 
-Select **Held-out laptop demo** to compare the Ridge and median-baseline predictions recorded during leave-one-device-out evaluation. Pick a laptop and workload, then click **Reveal actual runtime** to see the observed median and both absolute errors. The app reads `held_out_predictions.csv` and `evaluation_report.json` from the model directory. Changing the laptop or workload hides the observed result until you reveal it again.
+Select **Held-out laptop demo** to compare the CatBoost and median-baseline predictions recorded when the selected laptop was excluded from training. Pick a laptop and workload, then click **Reveal actual runtime** to see the observed median and both absolute errors. The app reads `held_out_predictions.csv` and `evaluation_report.json` from the model directory. Changing the laptop or workload hides the observed result until you reveal it again.
 
 ### Run the tests
 

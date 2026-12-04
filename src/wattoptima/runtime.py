@@ -6,6 +6,7 @@ import json
 import pickle
 import sys
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import asdict
 from math import exp, isfinite, log
 from pathlib import Path
@@ -13,7 +14,10 @@ from statistics import fmean
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+import catboost
+import pandas as pd
 import sklearn
+from catboost import CatBoostError, CatBoostRegressor
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
@@ -26,18 +30,28 @@ from .runtime_data import (
     CATEGORICAL_FEATURES, NUMERIC_FEATURES, RuntimeExample, Workload, build_examples,
     feature_schema, feature_vector, runtime_median, validate_hardware,
 )
+from .runtime_demo import supported_samples
 
 MODEL_VERSION = "zip-runtime-v1"
+CATBOOST_MODEL_VERSION = "zip-catboost-v1"
 DEFAULT_OUTPUT_DIR = Path("data/models/runtime")
 MODEL_FILENAME = "runtime_model.pkl"
 RIDGE_FILENAME = "runtime_ridge.pkl"
+CATBOOST_FILENAME = "runtime_catboost.pkl"
 REPORT_FILENAME = "evaluation_report.json"
 PREDICTIONS_FILENAME = "held_out_predictions.csv"
+PREDICTORS = ("baseline", "ridge", "catboost")
+OUTPUT_FILENAMES = (MODEL_FILENAME, RIDGE_FILENAME, CATBOOST_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME)
+CATBOOST_FEATURES = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
+CATBOOST_MISSING_CATEGORY = "unknown"
+TRAIN_COMMAND = ".venv/bin/python -m wattoptima train-runtime"
 PREDICTION_FIELDS = (
     "training_run_id", "held_out_device_id", "session_id", "benchmark_group", "benchmark_version",
     "sample_version", "seed", "input_id", "input_type", "input_bytes", "compression_method",
     "compression_level", "power_source", "power_mode", "repetition_count",
-    "observed_runtime_seconds", "baseline_prediction_seconds", "ridge_prediction_seconds", "baseline_fallback",
+    "observed_runtime_seconds", "baseline_fallback",
+    *(f"{predictor}_prediction_seconds" for predictor in PREDICTORS),
+    *(f"{predictor}_absolute_error_seconds" for predictor in PREDICTORS),
 )
 WORKLOAD_GROUPS = ("size_baseline", "file_level_comparison")
 
@@ -75,20 +89,71 @@ def fit_ridge(examples: list[RuntimeExample]) -> Pipeline:
 
 
 def predict_ridge(model: Pipeline, features: list[list]) -> list[float]:
+    return seconds_from_log(model.predict(features), "Ridge")
+
+
+def catboost_feature_schema() -> dict:
+    schema = feature_schema()
+    return {
+        "features": [
+            *[dict(field, type="numeric") for field in schema["numeric"]],
+            *[{"name": name, "type": "categorical", "unit": None, "transform": "identity"}
+              for name in CATEGORICAL_FEATURES],
+        ],
+        "missing_categorical_value": CATBOOST_MISSING_CATEGORY,
+        "missing_numeric_value": "NaN",
+        "target": schema["target"],
+    }
+
+
+def catboost_features(inputs: Iterable[tuple[Workload, dict]]) -> pd.DataFrame:
+    numeric_end = len(NUMERIC_FEATURES)
+    rows = []
+    for workload, hardware in inputs:
+        vector = feature_vector(workload, hardware)
+        categories = [value if isinstance(value, str) else CATBOOST_MISSING_CATEGORY
+                      for value in vector[numeric_end:]]
+        rows.append([*vector[:numeric_end], *categories])
+    return pd.DataFrame(rows, columns=CATBOOST_FEATURES).astype(
+        {**dict.fromkeys(NUMERIC_FEATURES, "float64"), **dict.fromkeys(CATEGORICAL_FEATURES, "object")},
+    )
+
+
+def fit_catboost(examples: list[RuntimeExample]) -> CatBoostRegressor:
+    model = CatBoostRegressor(
+        iterations=150, depth=4, learning_rate=0.05, random_seed=42, loss_function="RMSE",
+        task_type="CPU", thread_count=1, allow_writing_files=False, allow_const_label=True, verbose=False,
+        cat_features=list(CATEGORICAL_FEATURES),
+    )
+    model.fit(
+        catboost_features((example.workload, example.hardware) for example in examples),
+        [log(example.runtime_seconds) for example in examples],
+    )
+    return model
+
+
+def predict_catboost(model: CatBoostRegressor, inputs: Iterable[tuple[Workload, dict]]) -> list[float]:
     try:
-        seconds = [exp(float(value)) for value in model.predict(features)]
+        predictions = model.predict(catboost_features(inputs), thread_count=1)
+    except CatBoostError as exc:
+        raise ValueError(f"CatBoost inference failed. {exc}") from exc
+    return seconds_from_log(predictions, "CatBoost")
+
+
+def seconds_from_log(predictions: Iterable[float], name: str) -> list[float]:
+    try:
+        seconds = [exp(float(value)) for value in predictions]
     except OverflowError as exc:
-        raise ValueError("Ridge returned a runtime outside the finite range in seconds.") from exc
+        raise ValueError(f"{name} returned a runtime outside the finite range in seconds.") from exc
     if any(not isfinite(value) or value <= 0 for value in seconds):
-        raise ValueError("Ridge returned a nonpositive or nonfinite runtime in seconds.")
+        raise ValueError(f"{name} returned a nonpositive or nonfinite runtime in seconds.")
     return seconds
 
 
 def mae_seconds(predictions: list[dict]) -> dict:
     return {
-        predictor: fmean(abs(row[f"{predictor}_prediction_seconds"] - row["observed_runtime_seconds"])
-                         for row in predictions)
-        for predictor in ("baseline", "ridge")
+        predictor: fmean(row[f"{predictor}_absolute_error_seconds"] for row in predictions)
+        for predictor in PREDICTORS
     }
 
 
@@ -104,17 +169,29 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
         ridge_predictions = predict_ridge(
             ridge, [feature_vector(example.workload, example.hardware) for example in test],
         )
+        catboost_predictions = predict_catboost(
+            fit_catboost(train), ((example.workload, example.hardware) for example in test),
+        )
         predictions = []
-        for example, ridge_prediction in zip(test, ridge_predictions, strict=True):
+        for example, ridge_prediction, catboost_prediction in zip(
+            test, ridge_predictions, catboost_predictions, strict=True,
+        ):
             key = example.workload.key
+            runtimes = {
+                "baseline": medians.get(key, overall_median),
+                "ridge": ridge_prediction,
+                "catboost": catboost_prediction,
+            }
             predictions.append({
                 "training_run_id": training_run_id, "held_out_device_id": example.device_id,
                 "session_id": example.session_id, **asdict(example.workload),
                 "power_source": example.hardware["power_source"] or "unknown",
                 "power_mode": example.hardware["power_mode"] or "unknown",
                 "repetition_count": example.repetition_count, "observed_runtime_seconds": example.runtime_seconds,
-                "baseline_prediction_seconds": medians.get(key, overall_median),
-                "ridge_prediction_seconds": ridge_prediction, "baseline_fallback": key not in medians,
+                "baseline_fallback": key not in medians,
+                **{f"{name}_prediction_seconds": seconds for name, seconds in runtimes.items()},
+                **{f"{name}_absolute_error_seconds": abs(seconds - example.runtime_seconds)
+                   for name, seconds in runtimes.items()},
             })
         by_group = {}
         for group in WORKLOAD_GROUPS:
@@ -132,7 +209,7 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
         held_out.extend(predictions)
 
     macro = {predictor: fmean(fold["mae_seconds"][predictor] for fold in per_device)
-             for predictor in ("baseline", "ridge")}
+             for predictor in PREDICTORS}
     group_metrics = {}
     for group in WORKLOAD_GROUPS:
         folds = [fold["by_workload_group"][group] for fold in per_device if group in fold["by_workload_group"]]
@@ -140,7 +217,7 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
             "devices": len(folds), "examples": sum(fold["examples"] for fold in folds),
             "macro_mae_seconds": {
                 predictor: fmean(fold["mae_seconds"][predictor] for fold in folds) if folds else None
-                for predictor in ("baseline", "ridge")
+                for predictor in PREDICTORS
             },
         }
     return {
@@ -152,19 +229,29 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
 
 def fit_bundle(examples: list[RuntimeExample], predictor: str, training_run_id: str) -> dict:
     workloads = sorted({example.workload for example in examples})
-    return {
-        "model_version": MODEL_VERSION, "training_run_id": training_run_id,
-        "scikit_learn_version": sklearn.__version__, "predictor": predictor,
-        "feature_schema": feature_schema(), "supported_workloads": [asdict(workload) for workload in workloads],
-        "model": fit_baseline(examples)[0] if predictor == "baseline" else fit_ridge(examples),
+    bundle = {
+        "training_run_id": training_run_id, "predictor": predictor,
+        "supported_workloads": [asdict(workload) for workload in workloads],
     }
+    if predictor == "catboost":
+        return dict(
+            bundle, model_version=CATBOOST_MODEL_VERSION, catboost_version=catboost.__version__,
+            feature_schema=catboost_feature_schema(), model=fit_catboost(examples),
+            training_categories={
+                name: sorted({example.hardware[name] for example in examples if example.hardware[name] is not None})
+                for name in CATEGORICAL_FEATURES if name != "input_type"
+            },
+        )
+    return dict(
+        bundle, model_version=MODEL_VERSION, scikit_learn_version=sklearn.__version__, feature_schema=feature_schema(),
+        model=fit_baseline(examples)[0] if predictor == "baseline" else fit_ridge(examples),
+    )
 
 
 def write_training_outputs(
-    output: Path, report: dict, predictions: list[dict], bundle: dict | None, ridge_bundle: dict | None,
+    output: Path, report: dict, predictions: list[dict], bundles: dict[str, dict | None],
 ) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    bundles = {MODEL_FILENAME: bundle, RIDGE_FILENAME: ridge_bundle}
     with TemporaryDirectory(prefix=".wattoptima-runtime-", dir=output) as staging:
         temporary = Path(staging)
         with (temporary / REPORT_FILENAME).open("w", encoding="utf-8") as target:
@@ -178,7 +265,7 @@ def write_training_outputs(
             if candidate is not None:
                 with (temporary / filename).open("wb") as target:
                     pickle.dump(candidate, target, protocol=pickle.HIGHEST_PROTOCOL)
-        for filename in (*bundles, PREDICTIONS_FILENAME, REPORT_FILENAME):
+        for filename in OUTPUT_FILENAMES:
             if (output / filename).is_dir():
                 raise IsADirectoryError(f"Runtime output path is a directory: {output / filename}")
 
@@ -196,43 +283,51 @@ def train_runtime(
 ) -> dict:
     source = Path(runs_file).expanduser().resolve()
     output = Path(output_dir).expanduser().resolve()
-    if source in {output / filename for filename in (MODEL_FILENAME, RIDGE_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME)}:
+    if source in {output / filename for filename in OUTPUT_FILENAMES}:
         raise ValueError("The benchmark runs input must be separate from the runtime outputs.")
     examples, dataset = build_examples(read_table(source, RUN_FIELDS, "Benchmark runs CSV"))
     training_run_id = uuid4().hex
     devices = dataset["eligible_devices"]
     report = {
-        "training_run_id": training_run_id, "model_version": MODEL_VERSION,
+        "training_run_id": training_run_id, "model_version": CATBOOST_MODEL_VERSION,
+        "catboost_version": catboost.__version__, "live_predictor": None,
         "scikit_learn_version": sklearn.__version__, "runs_file": source.name,
         "scope": "Known ZIP_DEFLATED benchmarks on held-out devices",
-        "dataset": dataset, "feature_schema": feature_schema(),
+        "dataset": dataset, "feature_schema": catboost_feature_schema(),
         "model_selection": {"predictor": None, "reason": "At least two eligible devices are required."},
         "evaluation": None, "model_available": False,
     }
     predictions = []
-    bundle = ridge_bundle = None
+    bundle = ridge_bundle = catboost_bundle = None
     if devices < 2:
         report["status"] = "insufficient_devices"
     else:
         evaluation, predictions = evaluate(examples, training_run_id)
         metrics = evaluation["macro_mae_seconds"]
-        predictor = "ridge" if metrics["ridge"] < metrics["baseline"] else "baseline"
-        bundle = fit_bundle(examples, predictor, training_run_id)
-        ridge_bundle = bundle if predictor == "ridge" else fit_bundle(examples, "ridge", training_run_id)
+        predictor = min(PREDICTORS, key=metrics.__getitem__)
+        catboost_bundle = fit_bundle(examples, "catboost", training_run_id)
+        ridge_bundle = fit_bundle(examples, "ridge", training_run_id)
+        bundle = {"catboost": catboost_bundle, "ridge": ridge_bundle}.get(predictor)
+        if bundle is None:
+            bundle = fit_bundle(examples, "baseline", training_run_id)
         report.update(
             status="evaluated",
             evidence_scope="exploratory_two_devices" if devices == 2 else "device_holdout",
             evaluation=evaluation,
             model_selection={
                 "predictor": predictor,
-                "reason": "Lowest macro-average held-out MAE. The baseline wins ties.",
+                "reason": "Lowest macro-average held-out MAE. Ties favor median baseline, then Ridge, then CatBoost.",
             },
-            model_available=True,
+            model_available=True, live_predictor="catboost",
         )
-        ridge_bundle["training"] = {
+        training = {
             "devices": devices, "examples": len(examples), "evidence_scope": report["evidence_scope"],
         }
-    write_training_outputs(output, report, predictions, bundle, ridge_bundle)
+        for candidate in (bundle, ridge_bundle, catboost_bundle):
+            candidate["training"] = training
+    write_training_outputs(output, report, predictions, {
+        MODEL_FILENAME: bundle, RIDGE_FILENAME: ridge_bundle, CATBOOST_FILENAME: catboost_bundle,
+    })
     return report
 
 
@@ -242,11 +337,14 @@ def load_bundle(path: Path) -> dict:
             bundle = pickle.load(source)
     except FileNotFoundError as exc:
         raise ValueError(f"No runtime bundle at {path}. Train with at least two eligible devices first.") from exc
-    except (pickle.UnpicklingError, EOFError, ImportError, AttributeError) as exc:
+    except (pickle.UnpicklingError, EOFError, ImportError, AttributeError, CatBoostError) as exc:
         raise ValueError(f"Could not load the runtime bundle at {path}. Retrain in this environment.") from exc
-    if not isinstance(bundle, dict) or bundle.get("model_version") != MODEL_VERSION:
+    if not isinstance(bundle, dict) or bundle.get("model_version") not in (MODEL_VERSION, CATBOOST_MODEL_VERSION):
         raise ValueError("Unsupported runtime bundle version. Retrain in this environment.")
-    if bundle.get("scikit_learn_version") != sklearn.__version__:
+    if bundle["model_version"] == CATBOOST_MODEL_VERSION:
+        if bundle.get("catboost_version") != catboost.__version__:
+            raise ValueError("The runtime bundle uses a different CatBoost version. Retrain in this environment.")
+    elif bundle.get("scikit_learn_version") != sklearn.__version__:
         raise ValueError("The runtime bundle uses a different scikit-learn version. Retrain in this environment.")
     report_path = path.with_name(REPORT_FILENAME)
     if report_path.is_file():
@@ -255,6 +353,39 @@ def load_bundle(path: Path) -> dict:
             report.get("training_run_id") != bundle.get("training_run_id")
         ):
             raise ValueError("The runtime bundle and evaluation report refer to different training runs.")
+    return bundle
+
+
+def load_catboost_bundle(path: Path) -> dict:
+    try:
+        bundle = load_bundle(path)
+        if bundle.get("predictor") != "catboost" or bundle["model_version"] != CATBOOST_MODEL_VERSION:
+            raise ValueError(f"{path} must contain a versioned WattOptima CatBoost predictor.")
+        run_id = bundle.get("training_run_id")
+        if bundle.get("feature_schema") != catboost_feature_schema() or not isinstance(run_id, str) or not run_id:
+            raise ValueError(f"{path} has an incompatible runtime feature schema or training run ID.")
+        model = bundle.get("model")
+        if (
+            not isinstance(model, CatBoostRegressor) or not model.is_fitted()
+            or tuple(model.feature_names_) != CATBOOST_FEATURES
+            or model.get_cat_feature_indices() != list(range(len(NUMERIC_FEATURES), len(CATBOOST_FEATURES)))
+        ):
+            raise ValueError(f"{path} must contain a fitted CatBoost model with the required feature columns.")
+        supported_samples(bundle)
+        categories = bundle.get("training_categories")
+        if not isinstance(categories, dict) or categories.keys() != set(CATEGORICAL_FEATURES) - {"input_type"} or any(
+            not isinstance(values, list) or not all(isinstance(value, str) for value in values)
+            for values in categories.values()
+        ):
+            raise ValueError(f"{path} has incompatible CatBoost category metadata.")
+        training = bundle.get("training")
+        if (
+            not isinstance(training, dict) or type(training.get("devices")) is not int
+            or type(training.get("examples")) is not int or not isinstance(training.get("evidence_scope"), str)
+        ):
+            raise ValueError(f"{path} has incompatible CatBoost training metadata.")
+    except (OSError, ValueError, CatBoostError) as exc:
+        raise ValueError(f"{exc} Train a CatBoost bundle with: {TRAIN_COMMAND}") from exc
     return bundle
 
 
@@ -280,6 +411,8 @@ def predict_runtime(bundle: dict, request: object) -> dict:
     predictor = bundle["predictor"]
     if predictor == "baseline":
         seconds = bundle["model"][configuration.key]
+    elif predictor == "catboost":
+        seconds, = predict_catboost(bundle["model"], [(configuration, hardware)])
     else:
         seconds, = predict_ridge(bundle["model"], [feature_vector(configuration, hardware)])
     return {
@@ -299,7 +432,7 @@ def train_main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         report = train_runtime(args.runs_file, args.output_dir)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, CatBoostError) as exc:
         print(f"Runtime training failed: {exc}", file=sys.stderr)
         return 2
     print(f"Runtime report: {args.output_dir / REPORT_FILENAME}")
@@ -310,24 +443,26 @@ def train_main(argv: list[str]) -> int:
     evaluation = report["evaluation"]
     macro = evaluation["macro_mae_seconds"]
     print(f"Evaluated {evaluation['evaluated_devices']} held-out devices. "
-          f"Macro MAE in seconds: baseline {macro['baseline']:.6g}, Ridge {macro['ridge']:.6g}.")
+          f"Macro MAE in seconds: baseline {macro['baseline']:.6g}, Ridge {macro['ridge']:.6g}, "
+          f"CatBoost {macro['catboost']:.6g}.")
     if report["evidence_scope"] == "exploratory_two_devices":
         print("The two-device evaluation is exploratory.")
-    print(f"Saved {report['model_selection']['predictor']} predictor: {args.output_dir / MODEL_FILENAME}")
-    print(f"Saved Ridge candidate: {args.output_dir / RIDGE_FILENAME}")
+    print(f"Lowest held-out MAE: {report['model_selection']['predictor']} ({args.output_dir / MODEL_FILENAME})")
+    print(f"Saved live CatBoost predictor: {args.output_dir / CATBOOST_FILENAME}")
+    print(f"Saved Ridge reference: {args.output_dir / RIDGE_FILENAME}")
     return 0
 
 
 def predict_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m wattoptima predict-runtime",
                                      description="Predict runtime for a known ZIP benchmark.")
-    parser.add_argument("--model-file", type=Path, default=DEFAULT_OUTPUT_DIR / MODEL_FILENAME,
-                        help="local runtime bundle generated by train-runtime (default: %(default)s)")
+    parser.add_argument("--model-file", type=Path, default=DEFAULT_OUTPUT_DIR / CATBOOST_FILENAME,
+                        help="local CatBoost bundle generated by train-runtime (default: %(default)s)")
     parser.add_argument("--input-file", type=Path, required=True, help="JSON with workload and laptop details")
     args = parser.parse_args(argv)
     try:
         request = json.loads(args.input_file.expanduser().read_text(encoding="utf-8"))
-        result = predict_runtime(load_bundle(args.model_file.expanduser()), request)
+        result = predict_runtime(load_catboost_bundle(args.model_file.expanduser()), request)
     except (OSError, ValueError) as exc:
         print(f"Runtime prediction failed: {exc}", file=sys.stderr)
         return 2
