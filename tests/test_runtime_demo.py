@@ -13,7 +13,7 @@ from catboost import CatBoostError, CatBoostRegressor
 from streamlit.testing.v1 import AppTest
 
 from wattoptima.runtime import (
-    CATBOOST_FEATURES, CATBOOST_FILENAME, MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME, RIDGE_FILENAME,
+    CATBOOST_FEATURES, CATBOOST_FILENAME, MODEL_FILENAME, RIDGE_FILENAME,
     TRAIN_COMMAND, load_bundle, load_catboost_bundle, predict_runtime, train_runtime,
 )
 from wattoptima.runtime_demo import MODEL_PATH_ENV, gib_to_bytes, make_request, supported_samples
@@ -137,6 +137,10 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     assert not app.exception
     assert app.title[0].value == "WattOptima Runtime Predictor"
     assert app.subheader[0].value == "Predict ZIP runtime for supported benchmark files"
+    assert not app.table and not app.dataframe
+    assert [element.label for element in app.radio] == ["ZIP compression level"]
+    assert [element.label for element in app.button] == ["Predict Runtime"]
+    assert all(element.label != "Held-out laptop" for element in app.selectbox)
     assert not app.date_input and not app.time_input
     assert all("deadline" not in item.label.lower() for item in [*app.expander, *app.button])
     assert {item.label for item in app.text_input} == {"CPU model"}
@@ -157,7 +161,9 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     app.selectbox(key="power_mode").select("low_power_off")
     app.button[0].click().run()
     assert not app.exception and not app.error
+    assert app.metric[0].label == "Predicted runtime"
     assert app.metric[0].value == "42 ms"
+    assert not app.table and not app.dataframe
     assert app.session_state["last_prediction"]["prediction"]["predicted_runtime_seconds"] == pytest.approx(sentinel_seconds)
     features, = captured
     assert tuple(features.columns) == CATBOOST_FEATURES
@@ -237,119 +243,3 @@ def test_app_rejects_empty_hardware_and_accepts_a_single_architecture(candidates
     assert "Enter at least one hardware detail" in app.error[0].value
     assert not app.metric
     assert "last_prediction" not in app.session_state
-
-
-def test_accuracy_uses_recorded_results_and_equal_laptop_weights(candidates, tmp_path, monkeypatch):
-    project, folder = candidates
-    with (folder / PREDICTIONS_FILENAME).open(newline="") as source:
-        reader = csv.DictReader(source)
-        fields = reader.fieldnames
-        rows = list(reader)
-    laptop_a, laptop_b = (next(row for row in rows if row["held_out_device_id"] == device)
-                          for device in ("device-a", "device-b"))
-    synthetic = []
-    for row, predictions in [
-        (laptop_a, (0.42, 0.51, 0.60)),
-        ({**laptop_a, "session_id": "device-a-second-session"}, (0.42, 0.51, 0.60)),
-        (laptop_b, (0.67, 0.68, 0.87)),
-    ]:
-        example = {**row, "observed_runtime_seconds": 0.47, "baseline_fallback": "True"}
-        for method, seconds in zip(("catboost", "ridge", "baseline"), predictions, strict=True):
-            example[f"{method}_prediction_seconds"] = seconds
-            example[f"{method}_absolute_error_seconds"] = abs(seconds - 0.47)
-        synthetic.append(example)
-    with (tmp_path / PREDICTIONS_FILENAME).open("w", newline="") as target:
-        writer = csv.DictWriter(target, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(synthetic)
-    report = json.loads((folder / REPORT_FILENAME).read_text())
-    report["evaluation"]["per_device"][0]["held_out_examples"] = 2
-    report["evaluation"]["per_device"][1]["held_out_examples"] = 1
-    (tmp_path / REPORT_FILENAME).write_text(json.dumps(report))
-    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / CATBOOST_FILENAME))
-
-    def unexpected_inference(*args, **kwargs):
-        pytest.fail("Held-out comparisons must use recorded predictions.")
-
-    monkeypatch.setattr(CatBoostRegressor, "predict", unexpected_inference)
-    app = AppTest.from_file(project / "runtime_app.py").run()
-    app.radio(key="prediction_mode").set_value("How accurate is it?").run()
-    assert not app.exception and not app.error
-    assert any("Evaluated **2 laptops**" in message.value for message in app.markdown)
-    scores = app.table[0].value
-    assert scores.loc["Laptop 1"].to_list() == ["0.05 s / 50 ms", "0.04 s / 40 ms", "0.13 s / 130 ms"]
-    assert scores.loc["Laptop 2"].to_list() == ["0.2 s / 200 ms", "0.21 s / 210 ms", "0.4 s / 400 ms"]
-    assert scores.loc["Overall MAE"].to_list() == ["0.125 s / 125 ms", "0.125 s / 125 ms", "0.265 s / 265 ms"]
-    assert any("**Tied for lowest overall MAE**" in message.value and "Ridge" in message.value
-               and "CatBoost" in message.value for message in app.markdown)
-
-    assert app.selectbox(key="held_out_laptop").value == "device-a"
-    workload = app.selectbox(key="held_out_workload:device-a")
-    assert len(workload.options) == 2
-    assert "Session device-a-session" in workload.options[0]
-    assert "Session device-a-second-session" in workload.options[1]
-    assert any("overall training-fold median" in caption.value for caption in app.caption)
-    assert app.table[1].value.to_dict() == {"Recorded prediction": {
-        "CatBoost": "420 ms", "Ridge": "510 ms", "Workload-median baseline": "600 ms",
-    }}
-    assert not app.metric
-    assert app.button[0].label == "Reveal measured runtime"
-    app.button[0].click().run()
-    assert [(metric.label, metric.value) for metric in app.metric] == [("Measured median runtime", "470 ms")]
-    assert app.table[1].value["Absolute error"].to_dict() == {
-        "CatBoost": "50 ms", "Ridge": "40 ms", "Workload-median baseline": "130 ms",
-    }
-    assert any("Median of 3 successful repetitions" in caption.value for caption in app.caption)
-
-    app.selectbox(key="held_out_workload:device-a").select(1).run()
-    assert not app.metric and "Absolute error" not in app.table[1].value
-    app.selectbox(key="held_out_workload:device-a").select(0).run()
-    assert not app.metric and "Absolute error" not in app.table[1].value
-    app.button[0].click().run()
-    app.selectbox(key="held_out_laptop").select("device-b").run()
-    assert not app.metric and "Absolute error" not in app.table[1].value
-    app.selectbox(key="held_out_laptop").select("device-a").run()
-    assert not app.metric and "Absolute error" not in app.table[1].value
-
-
-@pytest.mark.parametrize(("case", "problem"), [
-    ("different_run", "refer to different runs"),
-    ("device_overlap", "other laptops as its training set"),
-    ("version", "incompatible runtime model version"),
-    ("missing_predictions", "Could not read held-out predictions"),
-    ("bad_error", "absolute error does not match"),
-    ("one_laptop", "unavailable with only one eligible laptop"),
-])
-def test_held_out_demo_rejects_invalid_or_unavailable_evaluation(candidates, tmp_path, monkeypatch, case, problem):
-    project, folder = candidates
-    if case != "missing_predictions":
-        copyfile(folder / PREDICTIONS_FILENAME, tmp_path / PREDICTIONS_FILENAME)
-    report = json.loads((folder / REPORT_FILENAME).read_text())
-    if case == "different_run":
-        report["training_run_id"] = "another-run"
-    elif case == "device_overlap":
-        fold = report["evaluation"]["per_device"][0]
-        fold["training_device_ids"] = [fold["held_out_device_id"]]
-    elif case == "version":
-        report["model_version"] = "zip-runtime-v1"
-    elif case == "bad_error":
-        predictions = tmp_path / PREDICTIONS_FILENAME
-        with predictions.open(newline="") as source:
-            reader = csv.DictReader(source)
-            fields = reader.fieldnames
-            rows = list(reader)
-        rows[0]["catboost_absolute_error_seconds"] = "999"
-        with predictions.open("w", newline="") as target:
-            writer = csv.DictWriter(target, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(rows)
-    elif case == "one_laptop":
-        train_runtime(ROOT / "tests/fixtures/sample_v3.csv", tmp_path)
-        report = json.loads((tmp_path / REPORT_FILENAME).read_text())
-    (tmp_path / REPORT_FILENAME).write_text(json.dumps(report))
-    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / CATBOOST_FILENAME))
-    app = AppTest.from_file(project / "runtime_app.py").run()
-    app.radio(key="prediction_mode").set_value("How accurate is it?").run()
-    assert not app.exception and problem in app.error[0].value
-    assert app.code[0].value == f"{TRAIN_COMMAND} --output-dir {tmp_path}"
-    assert not app.metric and not app.button and not app.table

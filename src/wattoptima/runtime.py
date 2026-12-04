@@ -157,6 +157,10 @@ def mae_seconds(predictions: list[dict]) -> dict:
     }
 
 
+def mae_milliseconds(scores_seconds: dict[str, float]) -> dict[str, float]:
+    return {predictor: seconds * 1000 for predictor, seconds in scores_seconds.items()}
+
+
 def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict, list[dict]]:
     groups = [example.device_id for example in examples]
     per_device = []
@@ -199,12 +203,14 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
             if selected:
                 by_group[group] = {"examples": len(selected), "mae_seconds": mae_seconds(selected)}
         training_devices = sorted({example.device_id for example in train})
+        device_mae = mae_seconds(predictions)
         per_device.append({
             "held_out_device_id": test[0].device_id, "training_device_ids": training_devices,
             "training_devices": len(training_devices), "training_configurations": len(medians),
             "held_out_configurations": len({example.workload.key for example in test}),
             "held_out_examples": len(test), "baseline_fallbacks": sum(row["baseline_fallback"] for row in predictions),
-            "mae_seconds": mae_seconds(predictions), "by_workload_group": by_group,
+            "mae_seconds": device_mae, "mae_milliseconds": mae_milliseconds(device_mae),
+            "by_workload_group": by_group,
         })
         held_out.extend(predictions)
 
@@ -223,7 +229,8 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
     return {
         "protocol": "leave_one_device_out", "evaluated_devices": len(per_device),
         "baseline_fallbacks": sum(fold["baseline_fallbacks"] for fold in per_device),
-        "macro_mae_seconds": macro, "by_workload_group": group_metrics, "per_device": per_device,
+        "macro_mae_seconds": macro, "macro_mae_milliseconds": mae_milliseconds(macro),
+        "by_workload_group": group_metrics, "per_device": per_device,
     }, held_out
 
 
@@ -434,17 +441,24 @@ def train_main(argv: list[str]) -> int:
         report = train_runtime(args.runs_file, args.output_dir)
     except (OSError, ValueError, CatBoostError) as exc:
         print(f"Runtime training failed: {exc}", file=sys.stderr)
+        print("Unseen-laptop accuracy is unverified for this run.", file=sys.stderr)
         return 2
     print(f"Runtime report: {args.output_dir / REPORT_FILENAME}")
     if not report["model_available"]:
         devices = report["dataset"]["eligible_devices"]
         print(f"Found {devices} eligible device(s). At least two are required to evaluate and save a predictor.")
+        print("Unseen-laptop accuracy is unverified for this dataset.")
         return 0
     evaluation = report["evaluation"]
     macro = evaluation["macro_mae_seconds"]
     print(f"Evaluated {evaluation['evaluated_devices']} held-out devices. "
           f"Macro MAE in seconds: baseline {macro['baseline']:.6g}, Ridge {macro['ridge']:.6g}, "
           f"CatBoost {macro['catboost']:.6g}.")
+    print(f"{'Held-out MAE (ms)':30} {'CatBoost':>12} {'Baseline':>12} {'Ridge':>12}")
+    rows = [(f"Laptop {index}", fold["mae_milliseconds"]) for index, fold in enumerate(evaluation["per_device"], 1)]
+    rows.append(("Overall (equal laptop weight)", evaluation["macro_mae_milliseconds"]))
+    for label, scores in rows:
+        print(f"{label:30} {scores['catboost']:12.6g} {scores['baseline']:12.6g} {scores['ridge']:12.6g}")
     if report["evidence_scope"] == "exploratory_two_devices":
         print("The two-device evaluation is exploratory.")
     print(f"Lowest held-out MAE: {report['model_selection']['predictor']} ({args.output_dir / MODEL_FILENAME})")

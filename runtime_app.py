@@ -1,16 +1,12 @@
 """Local Streamlit entry point for the WattOptima CatBoost predictor."""
 
 import os
-from collections import Counter
 from pathlib import Path
-from shlex import quote
 
-import pandas as pd
 import streamlit as st
 
-from wattoptima.held_out_demo import load_comparisons
 from wattoptima.runtime import (
-    CATBOOST_FILENAME, DEFAULT_OUTPUT_DIR, TRAIN_COMMAND, load_catboost_bundle, predict_runtime,
+    CATBOOST_FILENAME, DEFAULT_OUTPUT_DIR, load_catboost_bundle, predict_runtime,
 )
 from wattoptima.runtime_demo import FILE_TYPES, MODEL_PATH_ENV, make_request, supported_samples
 
@@ -36,16 +32,12 @@ LAPTOP_LABELS = {
     "ram_gib": "Installed RAM (GiB)", "os": "Operating system", "power_source": "Power source",
     "power_mode": "Power mode",
 }
-METHOD_LABELS = {"catboost": "CatBoost", "ridge": "Ridge", "baseline": "Workload-median baseline"}
-ACCURACY_MODE = "How accurate is it?"
-
-
-def format_ms(seconds):
-    return f"{seconds * 1000:.7g} ms"
 
 
 def format_runtime(seconds):
-    return format_ms(seconds) if seconds < 1 else f"{seconds:.7g} s"
+    if seconds < 1:
+        return f"{seconds * 1000:.7g} ms"
+    return f"{seconds:.7g} s"
 
 
 def category_input(field, categories, *, usual=(), labels=None, placeholder="Leave blank if unknown", disabled=False):
@@ -189,86 +181,6 @@ def render_manual(model_path):
                 st.caption(f"{len(samples)} benchmark samples · {total_configurations} supported configurations")
                 training = bundle["training"]
                 st.caption(f"Trained on {training['devices']} laptops and {training['examples']} benchmark examples.")
-                if training["evidence_scope"] == "exploratory_two_devices":
-                    st.caption("The two-laptop evaluation is exploratory.")
-
-
-def reset_reveal():
-    st.session_state.pop("revealed_comparison", None)
-
-
-def render_accuracy(model_path):
-    st.subheader(ACCURACY_MODE)
-    directory = model_path.expanduser().parent
-    try:
-        evaluation = load_comparisons(directory)
-    except (OSError, ValueError, RuntimeError) as exc:
-        reset_reveal()
-        st.error(f"Held-out results unavailable. {exc}")
-        command = TRAIN_COMMAND
-        if directory.resolve() != PROJECT_DIR / DEFAULT_OUTPUT_DIR:
-            command += f" --output-dir {quote(str(directory))}"
-        st.code(command, language="bash")
-        return
-
-    labels = {device: f"Laptop {index}" for index, device in enumerate(evaluation.examples, 1)}
-    count = len(labels)
-    st.write(f"Evaluated **{count} laptops**, holding out all sessions from one laptop at a time.")
-    st.caption(
-        "MAE is the mean absolute error across a laptop’s workloads. The overall MAE gives each laptop equal weight."
-    )
-    scores = {labels[device]: values for device, values in evaluation.laptop_mae_seconds.items()}
-    scores["Overall MAE"] = evaluation.macro_mae_seconds
-    st.table(pd.DataFrame.from_dict({
-        laptop: {label: f"{values[method]:.7g} s / {format_ms(values[method])}"
-                 for method, label in METHOD_LABELS.items()}
-        for laptop, values in scores.items()
-    }, orient="index"))
-    winners = ", ".join(METHOD_LABELS[method] for method in evaluation.lowest_error_methods)
-    if len(evaluation.lowest_error_methods) == 1:
-        st.write(f"**Lowest overall MAE** · {winners}")
-    else:
-        st.write(f"**Tied for lowest overall MAE** · {winners}")
-    st.caption("The manual prediction view uses the CatBoost model trained on all eligible laptops.")
-
-    st.subheader("Explore a held-out example")
-    laptop = st.selectbox(
-        "Held-out laptop", list(evaluation.examples), format_func=labels.__getitem__,
-        key="held_out_laptop", on_change=reset_reveal,
-    )
-    rows = evaluation.examples[laptop]
-    label_counts = Counter(row.label for row in rows)
-
-    def workload_label(index):
-        row = rows[index]
-        if label_counts[row.label] == 1:
-            return row.label
-        return f"{row.label} · Session {row.session_id} · {row.power_source} / {row.power_mode}"
-
-    selected = st.selectbox(
-        "Benchmark workload", range(len(rows)), format_func=workload_label,
-        key=f"held_out_workload:{laptop}", on_change=reset_reveal,
-    )
-    row = rows[selected]
-    training_laptops = "the other laptop" if count == 2 else f"the other {count - 1} laptops"
-    st.caption(f"Run {evaluation.run_id[:8]} · Predictions recorded using {training_laptops}.")
-    if row.baseline_fallback:
-        st.caption("Baseline fallback · This workload was missing from the training fold, so it used the overall training-fold median.")
-    results = st.empty()
-    selection = (evaluation.run_id, laptop, selected)
-    if st.button("Reveal measured runtime", type="primary"):
-        st.session_state.revealed_comparison = selection
-    revealed = st.session_state.get("revealed_comparison") == selection
-    comparison = pd.DataFrame(
-        {"Recorded prediction": [format_runtime(row.prediction_seconds[method]) for method in METHOD_LABELS]},
-        index=list(METHOD_LABELS.values()),
-    )
-    if revealed:
-        comparison["Absolute error"] = [format_ms(row.absolute_error_seconds[method]) for method in METHOD_LABELS]
-        st.metric("Measured median runtime", format_runtime(row.observed_seconds))
-        noun = "repetition" if row.repetitions == 1 else "repetitions"
-        st.caption(f"Median of {row.repetitions} successful {noun}.")
-    results.table(comparison)
 
 
 def main():
@@ -277,15 +189,8 @@ def main():
     with st.container(key="runtime_header", border=True):
         st.title(TITLE)
         st.write("Estimate ZIP compression time from WattOptima benchmarks and your laptop's specifications.")
-    mode = st.radio(
-        "Prediction mode", ("Manual prediction", ACCURACY_MODE),
-        horizontal=True, key="prediction_mode", on_change=reset_reveal,
-    )
     model_path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH)
-    if mode == ACCURACY_MODE:
-        render_accuracy(model_path)
-    else:
-        render_manual(model_path)
+    render_manual(model_path)
 
 
 if __name__ == "__main__":
