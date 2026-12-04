@@ -123,6 +123,7 @@ def test_held_out_targets_and_features_cannot_leak_into_fit(monkeypatch):
     sizes = (25_000_000, 100_000_000, 250_000_000)
     base = dict(zip(sizes, (1, 4, 9), strict=True))
     first = device_runs("first", base, cpu_model="first CPU", cores="4")
+    first += [{**row, "session_id": "first-extra-session", "run_id": f"extra-{row['run_id']}"} for row in first]
     second = device_runs("second", base, cpu_model="second CPU", cores="12")
     third = device_runs("third", base, cpu_model="third CPU", cores="20")
     original_fit = runtime.fit_ridge
@@ -157,6 +158,8 @@ def test_held_out_targets_and_features_cannot_leak_into_fit(monkeypatch):
     changed_first = [{**row, "runtime_seconds": "12345"} for row in first]
     _, changed = runtime.evaluate(build_examples(changed_first + second + third)[0], "run")
     held = [row for row in predictions if row["held_out_device_id"] == "first"]
+    assert {row["session_id"] for row in held} == {"first-session", "first-extra-session"}
+    assert len(held) == 6 and all(row["repetition_count"] == 3 for row in held)
     changed_held = [row for row in changed if row["held_out_device_id"] == "first"]
     for old, new in zip(held, changed_held, strict=True):
         assert new["observed_runtime_seconds"] == 12345

@@ -324,9 +324,9 @@ Prediction returns seconds, the CatBoost model version, and the training run ID.
 
 Each evaluation fold holds out one entire device. Two-device evaluation is exploratory and estimates performance only for the recorded ZIP workloads and conditions. With fewer than two eligible devices the trainer writes a data-readiness report and a header-only predictions CSV, and removes any previous model bundles from that output folder.
 
-### Open the local CatBoost demo
+### Open the local prediction and evaluation demo
 
-From the repository root on macOS, install the UI extra and train once from your processed benchmark file. Then launch Streamlit.
+From the repository root on macOS, install the UI extra, train the CatBoost model, and generate the evaluation files from your processed benchmarks. Run `python3 -m venv .venv` first if the environment is missing. The training command writes both the live bundle and the held-out evaluation files.
 
 ```bash
 .venv/bin/python -m pip install -e '.[ui]'
@@ -338,10 +338,14 @@ Open `http://127.0.0.1:8501`. Streamlit and the CLI both load `data/models/runti
 
 1. Choose **Generated 100 MB** for the level-6 baseline. Choose a bundled TXT, CSV, or JPEG to compare levels 1, 6, and 9 where the fitted model supports them. Level 1 favors speed, level 6 balances speed and ZIP size, and level 9 aims for a smaller ZIP. The form shows the exact byte count.
 2. Enter at least one hardware detail, such as CPU model, CPU architecture, logical core count, or RAM. For a more complete example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**. If your architecture is missing from the dropdown, type it and press **Enter**.
-3. Click **Predict Runtime** to see the estimated seconds, the submitted workload, and the CatBoost model version. Expand **Submitted laptop details** to review the inputs.
+3. Click **Predict Runtime** to see the estimate, the submitted workload, and the CatBoost model version. The form displays predictions under one second in milliseconds. Expand **Submitted laptop details** to review the inputs. The CLI returns seconds.
 4. For an optional latest-start estimate, enter a deadline date and time and set a safety margin in seconds. The default timezone is **Asia/Colombo** and the default margin is **60 seconds**. The app subtracts the predicted duration and margin from the deadline.
 
-Select **Held-out laptop demo** to compare the CatBoost and median-baseline predictions recorded when the selected laptop was excluded from training. Pick a laptop and workload, then click **Reveal actual runtime** to see the observed median and both absolute errors. The app reads `held_out_predictions.csv` and `evaluation_report.json` from the model directory. Changing the laptop or workload hides the observed result until you reveal it again.
+Select **How accurate is it?** to see per-laptop and overall errors for CatBoost, Ridge, and the workload-median baseline in seconds and milliseconds. The overall mean absolute error (MAE) gives every laptop equal weight. The app marks the lowest error, including ties, and uses the all-laptop CatBoost model for manual predictions.
+
+To reproduce a held-out example with the local v3 benchmark results, choose **Laptop 1** and **Bundled CSV · ZIP level 1** under **Explore a held-out example**. If a workload appears more than once, the picker includes its recorded session and power settings. Click **Reveal measured runtime** to show the measured median from the successful repetitions and all three absolute errors in milliseconds. Changing the laptop or workload hides the measurement and errors until the next reveal. Laptop numbering and available workloads depend on the imported benchmark sessions.
+
+The example uses fold predictions from `held_out_predictions.csv` and the matching `evaluation_report.json` in the model directory. Run `.venv/bin/python -m wattoptima train-runtime` to regenerate both files and the live model after importing new benchmarks. Unseen-laptop accuracy requires at least two eligible laptops.
 
 ### Run the tests
 
