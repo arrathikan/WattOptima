@@ -1,21 +1,25 @@
 import csv
 import json
 import pickle
+import subprocess
+import sys
 from datetime import UTC, date, datetime, time, timedelta
-from math import isfinite
+from math import exp, isfinite, log
 from pathlib import Path
 from shutil import copyfile
 
+import numpy as np
 import pytest
+from catboost import CatBoostError, CatBoostRegressor
 from streamlit.testing.v1 import AppTest
 
 from wattoptima.runtime import (
-    MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME, RIDGE_FILENAME,
-    load_bundle, predict_runtime, train_runtime,
+    CATBOOST_FEATURES, CATBOOST_FILENAME, MODEL_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME, RIDGE_FILENAME,
+    TRAIN_COMMAND, load_bundle, load_catboost_bundle, predict_runtime, train_runtime,
 )
 from wattoptima.runtime_demo import (
     DEFAULT_TIMEZONE, MODEL_PATH_ENV, deadline_at, gib_to_bytes, latest_estimated_start,
-    load_ridge_bundle, make_request, supported_samples,
+    make_request, supported_samples,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,23 +51,23 @@ def candidates(tmp_path_factory):
 
 def test_sample_choices_come_from_the_saved_bundle(candidates):
     _, folder = candidates
-    ridge = load_ridge_bundle(folder / RIDGE_FILENAME)
-    choices = supported_samples(ridge)
+    catboost = load_catboost_bundle(folder / CATBOOST_FILENAME)
+    choices = supported_samples(catboost)
     assert [(sample.input_bytes, sample.levels) for sample in choices.values()] == [
         (25_000_000, (6,)), (100_000_000, (6,)), (250_000_000, (6,)),
         (480_000, (1, 6, 9)), (313_352, (1, 6, 9)), (144_638, (1, 6, 9)),
     ]
     without_level_nine = [
-        row for row in ridge["supported_workloads"]
+        row for row in catboost["supported_workloads"]
         if not (row["input_id"] == "wattoptima-txt-v1" and row["compression_level"] == 9)
     ]
-    reduced = supported_samples({**ridge, "supported_workloads": without_level_nine})
+    reduced = supported_samples({**catboost, "supported_workloads": without_level_nine})
     assert reduced["wattoptima-txt-v1"].levels == (1, 6)
 
 
 def test_form_mapping_and_gib_conversion(candidates):
     _, folder = candidates
-    sample = supported_samples(load_ridge_bundle(folder / RIDGE_FILENAME))[GENERATED]
+    sample = supported_samples(load_catboost_bundle(folder / CATBOOST_FILENAME))[GENERATED]
     hardware = {
         "cpu_model": "  Unseen CPU ", "cpu_architecture": "arm64", "logical_core_count": 8,
         "ram_gib": 16.5, "os": "macOS", "power_source": "battery", "power_mode": "low_power_off",
@@ -88,33 +92,35 @@ def test_form_mapping_and_gib_conversion(candidates):
 
 @pytest.mark.parametrize(("model", "message"), [
     ("missing", "No runtime bundle"),
-    ("baseline", "contains the baseline predictor"),
+    ("baseline", "must contain a versioned WattOptima CatBoost predictor"),
+    ("ridge", "must contain a versioned WattOptima CatBoost predictor"),
     ("version", "Unsupported runtime bundle version"),
     ("schema", "incompatible runtime feature schema"),
 ])
 def test_app_disables_prediction_for_missing_or_incompatible_model(candidates, tmp_path, monkeypatch, model, message):
     project, folder = candidates
-    path = folder / MODEL_FILENAME if model == "baseline" else tmp_path / RIDGE_FILENAME
+    reference = {"baseline": MODEL_FILENAME, "ridge": RIDGE_FILENAME}.get(model)
+    path = folder / reference if reference else tmp_path / CATBOOST_FILENAME
     if model in {"version", "schema"}:
-        bundle = load_bundle(folder / RIDGE_FILENAME)
+        bundle = load_catboost_bundle(folder / CATBOOST_FILENAME)
         update = {"model_version": "future"} if model == "version" else {"feature_schema": {}}
         path.write_bytes(pickle.dumps({**bundle, **update}))
     monkeypatch.setenv(MODEL_PATH_ENV, str(path))
     app = AppTest.from_file(project / "runtime_app.py").run()
     assert not app.exception
     assert message in app.error[0].value
-    assert ".venv/bin/python -m wattoptima train-runtime" in app.code[0].value
+    assert TRAIN_COMMAND in app.error[0].value
     assert app.button[0].disabled
     assert not app.metric
 
 
-def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candidates, monkeypatch):
+def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp_path, monkeypatch):
     project, folder = candidates
     monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
-    ridge = load_ridge_bundle(folder / RIDGE_FILENAME)
+    catboost = load_catboost_bundle(folder / CATBOOST_FILENAME)
     winner = load_bundle(folder / MODEL_FILENAME)
-    assert winner["predictor"] == "baseline" and ridge["predictor"] == "ridge"
-    assert winner["training_run_id"] == ridge["training_run_id"]
+    assert winner["predictor"] == "baseline" and catboost["predictor"] == "catboost"
+    assert winner["training_run_id"] == catboost["training_run_id"]
     request = {
         "workload": {"input_id": GENERATED, "compression_level": 6},
         "laptop": {
@@ -122,8 +128,15 @@ def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candid
             "total_ram_bytes": 16 * 2**30, "os": "macOS", "power_source": "battery", "power_mode": "low_power_off",
         },
     }
-    expected = predict_runtime(ridge, request)
-    assert expected["predicted_runtime_seconds"] != predict_runtime(winner, request)["predicted_runtime_seconds"]
+    captured = []
+    actual_predict = CatBoostRegressor.predict
+    sentinel_seconds = 0.123456789
+
+    def predict_sentinel(model, features, **kwargs):
+        captured.append(features.copy())
+        return np.array([log(sentinel_seconds)])
+
+    monkeypatch.setattr(CatBoostRegressor, "predict", predict_sentinel)
     app = AppTest.from_file(project / "runtime_app.py").run()
     assert not app.exception
     assert app.title[0].value == "WattOptima Runtime Predictor"
@@ -142,11 +155,44 @@ def test_app_predicts_with_the_ridge_candidate_and_keeps_submitted_inputs(candid
     app.selectbox(key="power_source").select("battery")
     app.selectbox(key="power_mode").select("low_power_off")
     app.button[0].click().run()
-    assert not app.exception
+    assert not app.exception and not app.error
+    assert app.metric[0].value == f"{sentinel_seconds:.7g} s"
+    assert app.session_state["last_prediction"]["prediction"]["predicted_runtime_seconds"] == pytest.approx(sentinel_seconds)
+    features, = captured
+    assert tuple(features.columns) == CATBOOST_FEATURES
+    assert features.iloc[0].to_dict() == {
+        "input_bytes": log(100_000_000), "compression_level": 6, "logical_core_count": 8,
+        "total_ram_bytes": 16 * 2**30, "input_type": "generated", "cpu_model": "Unseen CPU",
+        "cpu_architecture": "arm64", "os": "macOS", "power_source": "battery", "power_mode": "low_power_off",
+    }
+    assert "Unseen CPU" not in catboost["training_categories"]["cpu_model"]
+
+    def predict_failure(*args, **kwargs):
+        raise CatBoostError("forced inference failure")
+
+    monkeypatch.setattr(CatBoostRegressor, "predict", predict_failure)
+    app.button[0].click().run()
+    assert not app.exception and "forced inference failure" in app.error[0].value
+    assert not app.metric and "last_prediction" not in app.session_state
+
+    monkeypatch.setattr(CatBoostRegressor, "predict", actual_predict)
+    expected = predict_runtime(catboost, request)
+    direct_seconds = exp(float(catboost["model"].predict(features, thread_count=1)[0]))
+    assert expected["predicted_runtime_seconds"] == direct_seconds
+    input_file = tmp_path / "prediction.json"
+    input_file.write_text(json.dumps(request))
+    cli = subprocess.run(
+        [sys.executable, "-m", "wattoptima", "predict-runtime", "--input-file", str(input_file)],
+        cwd=project, check=True, capture_output=True, text=True,
+    )
+    assert json.loads(cli.stdout) == expected
+
+    app.button[0].click().run()
+    assert not app.exception and not app.error
     assert app.session_state["last_prediction"]["prediction"] == expected
     assert isfinite(float(app.metric[0].value.split()[0])) and float(app.metric[0].value.split()[0]) > 0
     assert app.metric[0].value == f"{expected['predicted_runtime_seconds']:.7g} s"
-    assert any("Ridge regression · zip-runtime-v1" in caption.value for caption in app.caption)
+    assert any("CatBoostRegressor · zip-catboost-v1" in caption.value for caption in app.caption)
     app.selectbox(key="sample").select("wattoptima-txt-v1").run()
     assert app.radio(key="level:wattoptima-txt-v1").options == ["1 · Fast", "6 · Balanced", "9 · Smaller ZIP"]
     assert not app.radio(key="level:wattoptima-txt-v1").disabled
@@ -223,14 +269,14 @@ def test_app_renders_submitted_deadline_with_timezone_and_margin(candidates, mon
     assert not app.exception
     assert any("Latest estimated start" in markdown.value for markdown in app.markdown)
     assert any("Asia/Colombo · 42 s safety margin" in caption.value for caption in app.caption)
-    assert app.session_state["last_prediction"]["prediction"]["predictor"] == "ridge"
+    assert app.session_state["last_prediction"]["prediction"]["predictor"] == "catboost"
 
 
 def test_held_out_demo_reveals_only_recorded_results_for_the_active_selection(candidates, tmp_path, monkeypatch):
     project, bundle_folder = candidates
     for name in (REPORT_FILENAME, PREDICTIONS_FILENAME):
         copyfile(bundle_folder / name, tmp_path / name)
-    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / RIDGE_FILENAME))
+    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / CATBOOST_FILENAME))
 
     def unexpected_inference(*args, **kwargs):
         pytest.fail("Held-out comparisons must use recorded predictions.")
@@ -243,17 +289,17 @@ def test_held_out_demo_reveals_only_recorded_results_for_the_active_selection(ca
     with (tmp_path / PREDICTIONS_FILENAME).open(newline="") as source:
         recorded = [row for row in csv.DictReader(source) if row["held_out_device_id"] == "device-a"]
     row = recorded[0]
-    observed, ridge, baseline = (
-        float(row[field]) for field in ("observed_runtime_seconds", "ridge_prediction_seconds", "baseline_prediction_seconds")
+    observed, catboost, baseline = (
+        float(row[field]) for field in ("observed_runtime_seconds", "catboost_prediction_seconds", "baseline_prediction_seconds")
     )
     assert [(metric.label, metric.value) for metric in app.metric] == [
-        ("Recorded Ridge prediction", f"{ridge:.7g} s"),
+        ("Recorded CatBoost prediction", f"{catboost:.7g} s"),
         ("Recorded baseline prediction", f"{baseline:.7g} s"),
     ]
     app.button[0].click().run()
     assert [(metric.label, metric.value) for metric in app.metric][2:] == [
         ("Observed median", f"{observed:.7g} s"),
-        ("Ridge absolute error", f"{abs(ridge - observed):.7g} s"),
+        ("CatBoost absolute error", f"{abs(catboost - observed):.7g} s"),
         ("Baseline absolute error", f"{abs(baseline - observed):.7g} s"),
     ]
     assert any("median of 3 successful repetitions" in caption.value for caption in app.caption)
@@ -283,7 +329,7 @@ def test_held_out_demo_rejects_invalid_evaluation_provenance(candidates, tmp_pat
         fold = report["evaluation"]["per_device"][0]
         fold["training_device_ids"] = [fold["held_out_device_id"]]
     (tmp_path / REPORT_FILENAME).write_text(json.dumps(report))
-    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / RIDGE_FILENAME))
+    monkeypatch.setenv(MODEL_PATH_ENV, str(tmp_path / CATBOOST_FILENAME))
     app = AppTest.from_file(project / "runtime_app.py").run()
     app.radio(key="prediction_mode").set_value("Held-out laptop demo").run()
     assert not app.exception and problem in app.error[0].value

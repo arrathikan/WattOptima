@@ -10,7 +10,7 @@ from .benchmarks import positive_int, valid_float
 from .runtime import PREDICTION_FIELDS, PREDICTIONS_FILENAME, REPORT_FILENAME
 from .runtime_demo import FILE_TYPES, Sample
 
-TIMES = ("ridge_prediction_seconds", "baseline_prediction_seconds", "observed_runtime_seconds")
+TIMES = ("catboost_prediction_seconds", "baseline_prediction_seconds", "observed_runtime_seconds")
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class HeldOutExample:
     power_source: str
     power_mode: str
     repetitions: int
-    ridge_seconds: float
+    catboost_seconds: float
     baseline_seconds: float
     observed_seconds: float
     baseline_fallback: bool

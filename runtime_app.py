@@ -1,4 +1,4 @@
-"""Local Streamlit entry point for the WattOptima Ridge predictor."""
+"""Local Streamlit entry point for the WattOptima CatBoost predictor."""
 
 import os
 from collections import Counter
@@ -8,15 +8,17 @@ from pathlib import Path
 import streamlit as st
 
 from wattoptima.held_out_demo import load_comparisons
-from wattoptima.runtime import DEFAULT_OUTPUT_DIR, RIDGE_FILENAME, predict_runtime
+from wattoptima.runtime import (
+    CATBOOST_FILENAME, DEFAULT_OUTPUT_DIR, TRAIN_COMMAND, load_catboost_bundle, predict_runtime,
+)
 from wattoptima.runtime_demo import (
     DEFAULT_MARGIN_SECONDS, DEFAULT_TIMEZONE, FILE_TYPES, MODEL_PATH_ENV,
-    deadline_at, latest_estimated_start, load_ridge_bundle, make_request, supported_samples, training_categories,
+    deadline_at, latest_estimated_start, make_request, supported_samples,
 )
 
 TITLE = "WattOptima Runtime Predictor"
 PROJECT_DIR = Path(__file__).resolve().parent
-DEFAULT_MODEL_PATH = PROJECT_DIR / DEFAULT_OUTPUT_DIR / RIDGE_FILENAME
+DEFAULT_MODEL_PATH = PROJECT_DIR / DEFAULT_OUTPUT_DIR / CATBOOST_FILENAME
 ZIP_LEVELS = {
     1: ("Fast", "Level 1 favors speed and usually produces a larger ZIP."),
     6: ("Balanced", "Level 6 balances compression time and ZIP size."),
@@ -111,7 +113,7 @@ def render_result(submitted):
     st.metric("Last successful prediction", f"{seconds:.7g} s")
     st.write(f"{submitted['sample'].label} · ZIP level {prediction['workload']['compression_level']}")
     st.caption(
-        f"Ridge regression · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
+        f"CatBoostRegressor · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
     )
     if submitted["deadline"] is not None:
         deadline = submitted["deadline"]
@@ -133,15 +135,20 @@ def render_result(submitted):
 def render_manual(model_path):
     bundle, samples, categories = None, {}, {}
     try:
-        candidate = load_ridge_bundle(model_path.expanduser())
+        candidate = load_catboost_bundle(model_path.expanduser())
         samples = supported_samples(candidate)
-        categories = training_categories(candidate)
+        categories = candidate["training_categories"]
         bundle = candidate
     except (OSError, ValueError, RuntimeError) as exc:
-        st.error(f"Ridge model unavailable. {exc}")
+        st.error(f"CatBoost model unavailable. {exc}")
         st.write("Train with processed benchmarks from at least two eligible devices.")
-        st.code(".venv/bin/python -m wattoptima train-runtime", language="bash")
-        st.caption(f"Set {MODEL_PATH_ENV} before launching to select a locally trained Ridge bundle elsewhere.")
+        st.caption(f"Set {MODEL_PATH_ENV} before launching to select a locally trained CatBoost bundle elsewhere.")
+
+    previous = st.session_state.get("last_prediction")
+    if previous is not None and (
+        bundle is None or previous["prediction"]["training_run_id"] != bundle["training_run_id"]
+    ):
+        st.session_state.pop("last_prediction")
 
     available = bundle is not None
     inputs, results = st.columns([1.55, 1], gap="large")
@@ -178,28 +185,35 @@ def render_manual(model_path):
         if submitted and sample:
             try:
                 deadline = deadline_at(day, clock, timezone_name)
-                prediction = predict_runtime(bundle, make_request(sample, level, **laptop))
-                if deadline is not None:
-                    latest_estimated_start(deadline, prediction["predicted_runtime_seconds"], margin, now=datetime.now(UTC))
+                request = make_request(sample, level, **laptop)
             except ValueError as exc:
                 st.error(str(exc))
             else:
-                st.session_state.last_prediction = {
-                    "sample": sample, "prediction": prediction, "laptop": laptop,
-                    "deadline": deadline, "margin": margin,
-                }
+                st.session_state.pop("last_prediction", None)
+                try:
+                    prediction = predict_runtime(bundle, request)
+                    if deadline is not None:
+                        latest_estimated_start(
+                            deadline, prediction["predicted_runtime_seconds"], margin, now=datetime.now(UTC),
+                        )
+                except (ValueError, RuntimeError) as exc:
+                    st.error(f"Runtime prediction failed. {exc}")
+                else:
+                    st.session_state.last_prediction = {
+                        "sample": sample, "prediction": prediction, "laptop": laptop,
+                        "deadline": deadline, "margin": margin,
+                    }
     with results.container(key="runtime_result", border=True):
         render_result(st.session_state.get("last_prediction"))
         if available:
             with st.expander("Model and benchmark coverage"):
-                st.write(f"Ridge regression · {bundle['model_version']}")
+                st.write(f"CatBoostRegressor · {bundle['model_version']}")
                 total_configurations = sum(len(sample.levels) for sample in samples.values())
                 st.caption(f"{len(samples)} benchmark samples · {total_configurations} supported configurations")
-                training = bundle.get("training")
-                if training:
-                    st.caption(f"Trained on {training['devices']} laptops and {training['examples']} benchmark examples.")
-                    if training["evidence_scope"] == "exploratory_two_devices":
-                        st.caption("The two-laptop evaluation is exploratory.")
+                training = bundle["training"]
+                st.caption(f"Trained on {training['devices']} laptops and {training['examples']} benchmark examples.")
+                if training["evidence_scope"] == "exploratory_two_devices":
+                    st.caption("The two-laptop evaluation is exploratory.")
 
 
 def reset_reveal():
@@ -212,7 +226,7 @@ def render_held_out(model_path):
         run_id, by_device = load_comparisons(model_path.expanduser().parent)
     except (OSError, ValueError, RuntimeError) as exc:
         st.error(f"Held-out results unavailable. {exc}")
-        st.code(".venv/bin/python -m wattoptima train-runtime", language="bash")
+        st.code(TRAIN_COMMAND, language="bash")
         return
 
     labels = {device: f"Laptop {index} · {device[:8]}" for index, device in enumerate(by_device, 1)}
@@ -235,8 +249,8 @@ def render_held_out(model_path):
     )
     row = rows[selected]
     st.caption(f"Recorded in run {run_id[:8]} with this laptop held out and {len(by_device) - 1} other laptops used for training.")
-    ridge, baseline = st.columns(2)
-    ridge.metric("Recorded Ridge prediction", f"{row.ridge_seconds:.7g} s")
+    catboost, baseline = st.columns(2)
+    catboost.metric("Recorded CatBoost prediction", f"{row.catboost_seconds:.7g} s")
     baseline.metric("Recorded baseline prediction", f"{row.baseline_seconds:.7g} s")
     if row.baseline_fallback:
         st.caption("The baseline used the overall training-fold median for this workload.")
@@ -247,9 +261,9 @@ def render_held_out(model_path):
     if st.session_state.get("revealed_comparison") == selection:
         st.subheader("Observed runtime and absolute errors")
         st.caption(f"The observed target is the median of {row.repetitions} successful repetitions.")
-        actual, ridge_error, baseline_error = st.columns(3)
+        actual, catboost_error, baseline_error = st.columns(3)
         actual.metric("Observed median", f"{row.observed_seconds:.7g} s")
-        ridge_error.metric("Ridge absolute error", f"{abs(row.ridge_seconds - row.observed_seconds):.7g} s")
+        catboost_error.metric("CatBoost absolute error", f"{abs(row.catboost_seconds - row.observed_seconds):.7g} s")
         baseline_error.metric("Baseline absolute error", f"{abs(row.baseline_seconds - row.observed_seconds):.7g} s")
 
 
