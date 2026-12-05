@@ -20,6 +20,11 @@ from wattoptima.runtime_demo import MODEL_PATH_ENV, gib_to_bytes, make_request, 
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = "mixed-shake256-v1:20260413:100000000"
+ESTIMATE_LABEL = "Estimated time to ZIP this sample on your laptop:"
+
+
+def estimate_message(app):
+    return next((element.value for element in app.markdown if element.value.startswith(ESTIMATE_LABEL)), None)
 
 
 @pytest.fixture(scope="module")
@@ -107,7 +112,7 @@ def test_app_disables_prediction_for_missing_or_incompatible_model(candidates, t
     assert message in app.error[0].value
     assert TRAIN_COMMAND in app.error[0].value
     assert app.button[0].disabled
-    assert not app.metric
+    assert estimate_message(app) is None
 
 
 def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp_path, monkeypatch):
@@ -135,23 +140,28 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     monkeypatch.setattr(CatBoostRegressor, "predict", predict_sentinel)
     app = AppTest.from_file(project / "runtime_app.py").run()
     assert not app.exception
-    assert app.title[0].value == "WattOptima Runtime Predictor"
-    assert app.subheader[0].value == "Predict ZIP runtime for supported benchmark files"
+    assert app.title[0].value == "Estimate ZIP compression time"
+    assert app.markdown[0].value == (
+        "Choose a sample and enter your laptop details to estimate how many seconds it would take to ZIP that sample."
+    )
     assert not app.table and not app.dataframe
-    assert [element.label for element in app.radio] == ["ZIP compression level"]
-    assert [element.label for element in app.button] == ["Predict Runtime"]
+    assert [element.label for element in app.button] == ["Estimate ZIP time"]
     assert all(element.label != "Held-out laptop" for element in app.selectbox)
     assert not app.date_input and not app.time_input
     assert all("deadline" not in item.label.lower() for item in [*app.expander, *app.button])
     assert {item.label for item in app.text_input} == {"CPU model"}
     assert {item.label for item in app.number_input} == {"Logical CPU cores", "Installed RAM (GiB)"}
-    assert app.selectbox(key="sample").value == GENERATED
-    assert "Bundled TXT · ZIP 1, 6, 9" in app.selectbox(key="sample").options
-    assert app.radio(key=f"level:{GENERATED}").options == ["6 · Balanced"]
-    assert app.radio(key=f"level:{GENERATED}").disabled
-    assert any("This sample was benchmarked at level 6." in caption.value for caption in app.caption)
-    assert any("Level 6 balances compression time and ZIP size." in caption.value for caption in app.caption)
-    assert any("100,000,000 bytes" in caption.value for caption in app.caption)
+    sample_picker = app.selectbox(key="sample")
+    assert sample_picker.label == "Choose a sample"
+    assert sample_picker.value == GENERATED
+    assert sample_picker.options == [
+        "25 MB test data", "100 MB test data", "250 MB test data",
+        "Sample text file (.txt)", "Sample data table (.csv)", "Sample photo (.jpg)",
+    ]
+    for size in (25_000_000, 250_000_000, 100_000_000):
+        app.selectbox(key="sample").select(f"mixed-shake256-v1:20260413:{size}").run()
+        assert not app.radio
+        assert any(element.value == "Compression level: Balanced (6)" for element in app.markdown)
     app.text_input(key="cpu_model").set_value("Unseen CPU")
     app.selectbox(key="cpu_architecture").select("arm64")
     app.number_input(key="logical_core_count").set_value(8)
@@ -161,8 +171,7 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     app.selectbox(key="power_mode").select("low_power_off")
     app.button[0].click().run()
     assert not app.exception and not app.error
-    assert app.metric[0].label == "Predicted runtime"
-    assert app.metric[0].value == "42 ms"
+    assert estimate_message(app) == f"{ESTIMATE_LABEL} **0.042 seconds**"
     assert not app.table and not app.dataframe
     assert app.session_state["last_prediction"]["prediction"]["predicted_runtime_seconds"] == pytest.approx(sentinel_seconds)
     features, = captured
@@ -180,7 +189,7 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     monkeypatch.setattr(CatBoostRegressor, "predict", predict_failure)
     app.button[0].click().run()
     assert not app.exception and "forced inference failure" in app.error[0].value
-    assert not app.metric and "last_prediction" not in app.session_state
+    assert estimate_message(app) is None and "last_prediction" not in app.session_state
 
     monkeypatch.setattr(CatBoostRegressor, "predict", actual_predict)
     expected = predict_runtime(catboost, request)
@@ -200,23 +209,41 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     assert set(app.session_state["last_prediction"]) == {"sample", "prediction", "laptop"}
     assert not app.warning
     assert all("latest estimated start" not in item.value.lower() for item in app.markdown)
-    displayed, unit = app.metric[0].value.split()
-    assert unit == ("ms" if direct_seconds < 1 else "s")
-    assert float(displayed) / (1000 if unit == "ms" else 1) == pytest.approx(direct_seconds, rel=1e-6)
+    assert estimate_message(app) == f"{ESTIMATE_LABEL} **{direct_seconds:.7g} seconds**"
     assert any("CatBoostRegressor · zip-catboost-v1" in caption.value for caption in app.caption)
-    app.selectbox(key="sample").select("wattoptima-txt-v1").run()
-    assert app.radio(key="level:wattoptima-txt-v1").options == ["1 · Fast", "6 · Balanced", "9 · Smaller ZIP"]
-    assert not app.radio(key="level:wattoptima-txt-v1").disabled
-    assert any("Level 1 favors speed" in caption.value and "Level 9 aims for a smaller ZIP" in caption.value
-               for caption in app.caption)
-    assert app.session_state["last_prediction"]["prediction"] == expected
-    assert any("Generated 100 MB · ZIP level 6" in markdown.value for markdown in app.markdown)
-    app.radio(key="level:wattoptima-txt-v1").set_value(9)
+
+
+def test_switching_photo_to_fixed_level_sample_passes_valid_levels_to_catboost(candidates, monkeypatch):
+    project, _ = candidates
+    monkeypatch.delenv(MODEL_PATH_ENV, raising=False)
+    actual_predict = CatBoostRegressor.predict
+    submitted_levels = []
+
+    def capture_predict(model, features, **kwargs):
+        submitted_levels.append(features["compression_level"].item())
+        return actual_predict(model, features, **kwargs)
+
+    monkeypatch.setattr(CatBoostRegressor, "predict", capture_predict)
+    photo = "wattoptima-jpeg-v1"
+    app = AppTest.from_file(project / "runtime_app.py").run()
+    app.selectbox(key="sample").select(photo).run()
+    level = app.radio(key=f"level:{photo}")
+    assert level.label == "Compression level"
+    assert level.options == ["Fast (1)", "Balanced (6)", "Maximum compression effort (9)"]
+    level.set_value(9)
+    app.text_input(key="cpu_model").set_value("Apple M2")
     app.button[0].click().run()
-    assert not app.exception
-    assert app.session_state["last_prediction"]["prediction"]["workload"]["compression_level"] == 9
+    assert not app.exception and not app.error
+    assert any(caption.value == "Sample photo (.jpg) · Maximum compression effort (9)" for caption in app.caption)
+
     app.selectbox(key="sample").select(GENERATED).run()
-    assert app.radio(key=f"level:{GENERATED}").value == 6
+    assert estimate_message(app) is None
+    assert not app.radio
+    assert any(element.value == "Compression level: Balanced (6)" for element in app.markdown)
+    app.button[0].click().run()
+    assert not app.exception and not app.error
+    assert submitted_levels == [9, 6]
+    assert app.session_state["last_prediction"]["prediction"]["workload"]["input_id"] == GENERATED
 
 
 def test_app_rejects_empty_hardware_and_accepts_a_single_architecture(candidates, monkeypatch):
@@ -227,7 +254,7 @@ def test_app_rejects_empty_hardware_and_accepts_a_single_architecture(candidates
     app.button[0].click().run()
     assert not app.exception
     assert "Enter at least one hardware detail" in app.error[0].value
-    assert not app.metric
+    assert estimate_message(app) is None
     assert "last_prediction" not in app.session_state
 
     options = app.selectbox(key="cpu_architecture").options
@@ -235,11 +262,11 @@ def test_app_rejects_empty_hardware_and_accepts_a_single_architecture(candidates
     app.selectbox(key="cpu_architecture").select("riscv64")
     app.button[0].click().run()
     assert not app.error
-    assert app.metric
+    assert estimate_message(app) is not None
     assert app.session_state["last_prediction"]["laptop"]["cpu_architecture"] == "riscv64"
 
     app.selectbox(key="cpu_architecture").select(None)
     app.button[0].click().run()
     assert "Enter at least one hardware detail" in app.error[0].value
-    assert not app.metric
+    assert estimate_message(app) is None
     assert "last_prediction" not in app.session_state

@@ -336,9 +336,9 @@ For a first-time setup, run `python3 -m venv .venv` and `.venv/bin/python -m pip
 
 Open `http://127.0.0.1:8501`. Streamlit and the CLI both load `data/models/runtime/runtime_catboost.pkl`. If you trained to a different folder, set `WATTOPTIMA_CATBOOST_MODEL` to that bundle's path before launching Streamlit. With uv, you can install from the checked-in dependency lock using `uv sync --locked --extra ui`.
 
-1. Choose **Generated 100 MB** for the level-6 baseline. Choose a bundled TXT, CSV, or JPEG to compare levels 1, 6, and 9 where the fitted model supports them. Level 1 favors speed, level 6 balances speed and ZIP size, and level 9 aims for a smaller ZIP. The form shows the exact byte count.
+1. In **Choose a sample**, pick 25 MB, 100 MB, or 250 MB of test data at **Balanced (6)**. For a sample text file, data table, or photo, choose an available compression level. **Fast (1)** favors speed, **Balanced (6)** balances speed and size, and **Maximum compression effort (9)** aims for a smaller ZIP.
 2. Enter at least one hardware detail, such as CPU model, CPU architecture, logical core count, or RAM. For a more complete example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**. If your architecture is missing from the dropdown, type it and press **Enter**.
-3. Click **Predict Runtime** to see the estimate, the submitted workload, and the CatBoost model version. The form displays predictions under one second in milliseconds. Expand **Submitted laptop details** to review the inputs. The CLI returns seconds.
+3. Click **Estimate ZIP time** to see the CatBoost estimate in seconds. Expand **Submitted laptop details** to review the inputs.
 
 ### Check unseen-laptop accuracy
 

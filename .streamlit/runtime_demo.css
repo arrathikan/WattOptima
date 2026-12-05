@@ -24,16 +24,6 @@
     border-radius: 1rem;
 }
 
-.st-key-runtime_result [data-testid="stMetric"] {
-    background: #e5f4ec;
-    border-radius: 0.75rem;
-    padding: 0.9rem 1rem;
-}
-
-.st-key-runtime_result [data-testid="stMetricValue"] {
-    color: #105740;
-}
-
 @media (max-width: 640px) {
     [data-testid="stMainBlockContainer"] {
         padding-top: 1rem;
