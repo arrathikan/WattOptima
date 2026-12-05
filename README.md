@@ -68,11 +68,14 @@ python -m wattoptima check-catboost \
   --predictions-file data/models/runtime/held_out_predictions.csv
 ```
 
-## Future implementation
+## Future Implementation
 
-- **Broader hardware coverage.** Collect benchmarks from a wider range of laptops and evaluate the model on additional unseen devices.
-- **Energy and carbon estimates.** Measure energy consumption per job and combine it with Sri Lankan electricity carbon-intensity data to estimate emissions.
-- **Deadline-aware execution.** Let users submit a job and a deadline. Use predicted runtime and current laptop activity to select a start time, run the job, and notify the user upon completion.
+- **Expand the benchmark dataset** to cover more laptops, file types, file sizes, and power settings. Evaluate predictions on previously unseen devices.
+- **Support user-submitted files and additional batch tasks** as benchmark data becomes available for each workload.
+- **Collect laptop details automatically**, including hardware specifications, power mode, CPU usage, and available memory.
+- **Estimate energy consumption and carbon emissions** using measured energy per job and Sri Lankan electricity carbon-intensity data.
+- **Schedule jobs by deadline** using predicted runtime and current laptop activity. Consider lower-carbon periods when time-specific electricity data is available.
+- **Execute jobs automatically and notify users** when their output is ready. Pause and resume supported tasks when the laptop is busy.
 
 ## Project information
 
