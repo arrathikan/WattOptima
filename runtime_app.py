@@ -8,15 +8,15 @@ import streamlit as st
 from wattoptima.runtime import (
     CATBOOST_FILENAME, DEFAULT_OUTPUT_DIR, load_catboost_bundle, predict_runtime,
 )
-from wattoptima.runtime_demo import FILE_TYPES, MODEL_PATH_ENV, make_request, supported_samples
+from wattoptima.runtime_demo import MODEL_PATH_ENV, make_request, supported_samples
 
-TITLE = "WattOptima Runtime Predictor"
+TITLE = "Estimate ZIP compression time"
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = PROJECT_DIR / DEFAULT_OUTPUT_DIR / CATBOOST_FILENAME
 ZIP_LEVELS = {
-    1: ("Fast", "Level 1 favors speed and usually produces a larger ZIP."),
-    6: ("Balanced", "Level 6 balances compression time and ZIP size."),
-    9: ("Smaller ZIP", "Level 9 aims for a smaller ZIP and can take longer."),
+    1: "Fast (1)",
+    6: "Balanced (6)",
+    9: "Maximum compression effort (9)",
 }
 CPU_ARCHITECTURES = ("arm64", "aarch64", "x86_64", "AMD64", "x86", "i686", "armv7l", "riscv64", "ppc64le")
 POWER_SOURCE_LABELS = {"ac": "Plugged in (AC)", "battery": "Battery"}
@@ -32,12 +32,6 @@ LAPTOP_LABELS = {
     "ram_gib": "Installed RAM (GiB)", "os": "Operating system", "power_source": "Power source",
     "power_mode": "Power mode",
 }
-
-
-def format_runtime(seconds):
-    if seconds < 1:
-        return f"{seconds * 1000:.7g} ms"
-    return f"{seconds:.7g} s"
 
 
 def category_input(field, categories, *, usual=(), labels=None, placeholder="Leave blank if unknown", disabled=False):
@@ -94,8 +88,9 @@ def render_result(submitted):
         return
     prediction = submitted["prediction"]
     seconds = prediction["predicted_runtime_seconds"]
-    st.metric("Predicted runtime", format_runtime(seconds))
-    st.write(f"{submitted['sample'].label} · ZIP level {prediction['workload']['compression_level']}")
+    st.write(f"Estimated time to ZIP this sample on your laptop: **{seconds:.7g} seconds**")
+    level = prediction["workload"]["compression_level"]
+    st.caption(f"{submitted['sample'].label} · {ZIP_LEVELS[level]}")
     st.caption(
         f"CatBoostRegressor · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
     )
@@ -108,7 +103,6 @@ def render_result(submitted):
 
 
 def render_manual(model_path):
-    st.subheader("Predict ZIP runtime for supported benchmark files")
     bundle, samples, categories = None, {}, {}
     try:
         candidate = load_catboost_bundle(model_path.expanduser())
@@ -120,42 +114,36 @@ def render_manual(model_path):
         st.write("Train with processed benchmarks from at least two eligible devices.")
         st.caption(f"Set {MODEL_PATH_ENV} before launching to select a locally trained CatBoost bundle elsewhere.")
 
-    previous = st.session_state.get("last_prediction")
-    if previous is not None and (
-        bundle is None or previous["prediction"]["training_run_id"] != bundle["training_run_id"]
-    ):
-        st.session_state.pop("last_prediction")
-
     available = bundle is not None
     inputs, results = st.columns([1.55, 1], gap="large")
     with inputs.container(key="compression_form", border=True):
-        st.subheader("Compression job")
         sample_ids = list(samples)
         demo_sample = "mixed-shake256-v1:20260413:100000000"
         default_index = sample_ids.index(demo_sample) if demo_sample in samples else 0 if samples else None
         input_id = st.selectbox(
-            "Benchmark sample", sample_ids, index=default_index, key="sample",
-            format_func=lambda item: samples[item].option_label, disabled=not available,
+            "Choose a sample", sample_ids, index=default_index, key="sample",
+            format_func=lambda item: samples[item].label, disabled=not available,
         )
         sample = samples.get(input_id)
-        if sample:
-            st.caption(f"{FILE_TYPES[sample.input_type]} · {sample.input_bytes:,} bytes")
+        previous = st.session_state.get("last_prediction")
+        if previous is not None and (
+            bundle is None or previous["prediction"]["training_run_id"] != bundle["training_run_id"]
+            or previous["sample"].input_id != input_id
+        ):
+            st.session_state.pop("last_prediction")
         with st.form("runtime_prediction", border=False, enter_to_submit=False):
-            levels = sample.levels if sample else ()
-            level = st.radio(
-                "ZIP compression level", levels, key=f"level:{input_id}", horizontal=True,
-                format_func=lambda value: f"{value} · {ZIP_LEVELS[value][0]}", disabled=len(levels) <= 1,
-            )
-            if levels:
-                st.caption(" ".join(ZIP_LEVELS[value][1] for value in levels))
-            if len(levels) == 1:
-                hint = f"This sample was benchmarked at level {levels[0]}."
-                if any(len(other.levels) > 1 for other in samples.values()):
-                    hint += " Choose a sample with multiple ZIP levels to compare settings."
-                st.caption(hint)
+            level = None
+            if sample and sample.input_type == "generated":
+                level = sample.levels[0]
+                st.write(f"Compression level: {ZIP_LEVELS[level]}")
+            elif sample:
+                level = st.radio(
+                    "Compression level", sample.levels, key=f"level:{input_id}",
+                    format_func=ZIP_LEVELS.__getitem__,
+                )
             laptop = laptop_inputs(categories, disabled=not available)
             submitted = st.form_submit_button(
-                "Predict Runtime", type="primary", disabled=not sample, width="stretch",
+                "Estimate ZIP time", type="primary", disabled=not sample, width="stretch",
             )
         if submitted and sample:
             st.session_state.pop("last_prediction", None)
@@ -188,7 +176,7 @@ def main():
     st.html(PROJECT_DIR / ".streamlit" / "runtime_demo.css")
     with st.container(key="runtime_header", border=True):
         st.title(TITLE)
-        st.write("Estimate ZIP compression time from WattOptima benchmarks and your laptop's specifications.")
+        st.write("Choose a sample and enter your laptop details to estimate how many seconds it would take to ZIP that sample.")
     model_path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH)
     render_manual(model_path)
 

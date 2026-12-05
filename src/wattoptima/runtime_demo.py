@@ -8,7 +8,12 @@ from .runtime_data import Workload, category
 
 MODEL_PATH_ENV = "WATTOPTIMA_CATBOOST_MODEL"
 BYTES_PER_GIB = 2**30
-FILE_TYPES = {"generated": "Generated data", "txt": "TXT", "csv": "CSV", "jpg": "JPEG"}
+FILE_TYPES = {
+    "generated": "test data",
+    "txt": "Sample text file (.txt)",
+    "csv": "Sample data table (.csv)",
+    "jpg": "Sample photo (.jpg)",
+}
 
 
 @dataclass(frozen=True)
@@ -20,14 +25,10 @@ class Sample:
 
     @property
     def label(self) -> str:
+        label = FILE_TYPES[self.input_type]
         if self.input_type == "generated":
-            return f"Generated {self.input_bytes / 1_000_000:g} MB"
-        return f"Bundled {FILE_TYPES[self.input_type]}"
-
-    @property
-    def option_label(self) -> str:
-        levels = ", ".join(str(level) for level in self.levels)
-        return f"{self.label} · ZIP {levels}"
+            return f"{self.input_bytes / 1_000_000:g} MB {label}"
+        return label
 
 
 def supported_samples(bundle: dict) -> dict[str, Sample]:

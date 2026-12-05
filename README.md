@@ -116,13 +116,26 @@ Data collection will be voluntary, consent-based, and designed to avoid collecti
 
 | Dataset | Purpose |
 |---|---|
-| WattOptima Benchmark Dataset | Runtime and resource prediction |
 | Alibaba Cluster Trace | Additional workload analysis |
 | SWEAT / PM100 | Energy consumption research |
 | UK Carbon Intensity Dataset | Carbon intensity forecasting |
 | Open Power System Data | Electricity price analysis |
 
 External datasets will be selected based on availability, licensing, data quality, and compatibility.
+
+## Dataset
+
+Download the [WattOptima V1 runtime benchmark CSV](datasets/wattoptima_runtime_v1.csv). This snapshot contains the **144 measured runs from 4 laptops** used to train the existing V1 demo model.
+
+Each row is one ZIP benchmark repetition at a recorded compression level and power setting. `runtime_seconds` is the elapsed wall-clock time to read the sample and write its compressed ZIP archive. Training takes the median of eligible repetitions within each laptop session, workload, and power setting. The CSV yields **48 training examples** across 4 sessions and 12 workload configurations.
+
+Laptop, session, run, and energy-batch IDs use stable aliases within this snapshot. The dataset keeps the hardware inputs, workload settings, and measured values. Run timestamps and free-text diagnostic fields were omitted.
+
+The training command also runs held-out evaluation on this snapshot.
+
+```bash
+.venv/bin/python -m wattoptima train-runtime --runs-file datasets/wattoptima_runtime_v1.csv --output-dir data/models/runtime-dataset
+```
 
 ## Workload Optimization
 
@@ -168,7 +181,7 @@ Workloads without a feasible execution slot will be marked as unschedulable.
 
 ```text
 WattOptima/
-├── datasets/              # Raw and processed datasets
+├── datasets/              # Shareable runtime benchmark CSV
 ├── notebooks/             # Exploratory analysis and experiments
 ├── ml/                    # ML training and evaluation
 ├── intelligence-service/  # Model inference and forecasting
@@ -336,9 +349,9 @@ For a first-time setup, run `python3 -m venv .venv` and `.venv/bin/python -m pip
 
 Open `http://127.0.0.1:8501`. Streamlit and the CLI both load `data/models/runtime/runtime_catboost.pkl`. If you trained to a different folder, set `WATTOPTIMA_CATBOOST_MODEL` to that bundle's path before launching Streamlit. With uv, you can install from the checked-in dependency lock using `uv sync --locked --extra ui`.
 
-1. Choose **Generated 100 MB** for the level-6 baseline. Choose a bundled TXT, CSV, or JPEG to compare levels 1, 6, and 9 where the fitted model supports them. Level 1 favors speed, level 6 balances speed and ZIP size, and level 9 aims for a smaller ZIP. The form shows the exact byte count.
+1. In **Choose a sample**, pick 25 MB, 100 MB, or 250 MB of test data at **Balanced (6)**. For a sample text file, data table, or photo, choose an available compression level. **Fast (1)** favors speed, **Balanced (6)** balances speed and size, and **Maximum compression effort (9)** aims for a smaller ZIP.
 2. Enter at least one hardware detail, such as CPU model, CPU architecture, logical core count, or RAM. For a more complete example, use **Apple M2**, **arm64**, **8 logical cores**, **16 GiB**, **macOS**, **Battery**, and **Low Power off**. If your architecture is missing from the dropdown, type it and press **Enter**.
-3. Click **Predict Runtime** to see the estimate, the submitted workload, and the CatBoost model version. The form displays predictions under one second in milliseconds. Expand **Submitted laptop details** to review the inputs. The CLI returns seconds.
+3. Click **Estimate ZIP time** to see the CatBoost estimate in seconds. Expand **Submitted laptop details** to review the inputs.
 
 ### Check unseen-laptop accuracy
 
