@@ -364,6 +364,17 @@ From the repository root on macOS, import the latest laptop exports into a separ
 
 The terminal prints each laptop’s MAE in milliseconds and the overall MAE with equal weight per laptop. Find the full results in `data/models/runtime-accuracy/evaluation_report.json` and individual fold predictions in `data/models/runtime-accuracy/held_out_predictions.csv`. Each laptop’s sessions and repetitions are held out together. The observed runtime is the median of its eligible repetitions, and the workload-median baseline uses only training laptops. Unseen-laptop accuracy is unverified if the benchmark CSV is unavailable or has fewer than two eligible laptops.
 
+### Report CatBoost performance on the published V1 dataset
+
+From the repository root on macOS, run these commands to generate the fold predictions and print the CatBoost report.
+
+```bash
+.venv/bin/python -m wattoptima train-runtime --runs-file datasets/wattoptima_runtime_v1.csv --output-dir data/models/runtime-dataset
+.venv/bin/python -m wattoptima check-catboost --predictions-file data/models/runtime-dataset/held_out_predictions.csv
+```
+
+The percentage is the share of held-out examples whose predicted runtime is between 80% and 120% of the measured runtime, inclusive. MAE gives each held-out laptop equal weight. RMSE and R² use all held-out examples together. The report reads the predictions saved by `train-runtime` from folds that excluded the measured laptop.
+
 ### Run the tests
 
 ```bash

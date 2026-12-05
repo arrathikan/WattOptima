@@ -9,12 +9,15 @@ from .benchmarks import (
     DEFAULT_BENCHMARK_DIR, DEFAULT_OUTPUT_DIR, REPORT_FILENAME, RUNS_FILENAME, import_benchmarks,
 )
 from .carbon import CARBON_FILENAME, write_carbon_factor
+from .catboost_report import main as check_catboost_main
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["analyze"]:
         return analyze_main(argv[1:])
+    if argv[:1] == ["check-catboost"]:
+        return check_catboost_main(argv[1:])
     if argv and argv[0] in {"train-runtime", "predict-runtime"}:
         try:
             from .runtime import predict_main, train_main
@@ -27,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
         return command(argv[1:])
     parser = argparse.ArgumentParser(
         description="Import WattOptima benchmark exports.",
-        epilog="For other commands, use analyze, train-runtime, or predict-runtime with --help.",
+        epilog="For other commands, use analyze, train-runtime, predict-runtime, or check-catboost with --help.",
     )
     parser.add_argument("--benchmark-dir", type=Path, default=DEFAULT_BENCHMARK_DIR,
                         help="folder with collector CSVs (default: %(default)s)")
