@@ -373,7 +373,11 @@ From the repository root on macOS, run these commands to generate the fold predi
 .venv/bin/python -m wattoptima check-catboost --predictions-file data/models/runtime-dataset/held_out_predictions.csv
 ```
 
-The percentage is the share of held-out examples whose predicted runtime is between 80% and 120% of the measured runtime, inclusive. MAE gives each held-out laptop equal weight. RMSE and R² use all held-out examples together. The report reads the predictions saved by `train-runtime` from folds that excluded the measured laptop.
+The runtime table shows the share of held-out jobs whose predicted runtime is between 80% and 120% of the measured runtime, inclusive. MAE gives each held-out laptop equal weight. RMSE and R² use all held-out jobs together.
+
+The classification table asks whether each ZIP job finishes within **1 second**. Actual Yes means the measured runtime is at or below the threshold. Predicted Yes uses the same rule on the CatBoost estimate. The table reports accuracy, precision, recall, F1, and the decision counts. Use `--threshold-seconds 2` to check a two-second threshold.
+
+Both tables use the same predictions saved by `train-runtime` from folds that excluded the measured laptop.
 
 ### Run the tests
 
