@@ -1,41 +1,45 @@
-# WattOptima V1 — ZIP Runtime Predictor
+# WattOptima V1 — ZIP Compression Runtime Predictor
 
-WattOptima estimates how many seconds a laptop will take to compress a sample file. Select a sample, enter your laptop details, and click **Estimate ZIP time**.
+WattOptima estimates ZIP compression time before a job runs. It uses a CatBoost regression model trained on laptop benchmarks and a Streamlit interface where users select a workload, enter their laptop specifications, and receive an estimate in seconds.
 
-[Source code](https://github.com/arrathikan/WattOptima) · [Published dataset](https://github.com/arrathikan/WattOptima/blob/main/datasets/wattoptima_runtime_v1.csv)
-
-**Live application:** [Add the verified public deployment URL here]
-
-## Inputs and output
-
-| Field | Description |
+| Resource | Link |
 |---|---|
-| Sample | Generated test data (25, 100, or 250 MB) or a bundled TXT, CSV, or JPEG file |
-| ZIP compression level | Level 6 for generated data. Levels 1, 6, or 9 for bundled files |
-| Laptop details | CPU, logical cores, RAM, operating system, and power settings |
-| **Output** | **Estimated compression time in seconds** |
+| Source code | [WattOptima repository](https://github.com/arrathikan/WattOptima) |
+| Published dataset | [WattOptima V1 benchmark CSV](https://github.com/arrathikan/WattOptima/blob/main/datasets/wattoptima_runtime_v1.csv) |
+| Data collection tool | [WattOptima Benchmark Collector](https://github.com/arrathikan/WattOptima-Benchmark-Collector) |
+| Live application | Add the verified public deployment URL here |
 
-## Dataset
+## Using WattOptima
 
-The [WattOptima Benchmark Collector](https://github.com/arrathikan/WattOptima-Benchmark-Collector) recorded **144 runs across 4 laptops**. Each laptop ran 12 workloads three times. The median runtime of each set of three runs produced **48 evaluation examples**.
+1. **Choose a workload.** Select 25 MB, 100 MB, or 250 MB of generated test data, or a bundled TXT, CSV, or JPEG sample.
+2. **Set the compression level.** Generated workloads use level 6. Bundled samples support levels 1, 6, and 9.
+3. **Enter laptop details.** Provide at least one hardware detail, such as CPU model, logical core count, or RAM. Operating system and power settings provide additional context.
+4. **Select Estimate ZIP time.** The application displays the predicted duration in seconds.
 
-Each CSV row records the workload, input size, compression level, laptop specifications, power settings, and measured runtime. The prediction target, `runtime_seconds`, is the time taken to read the sample and write the ZIP archive.
+## Benchmark dataset
 
-## Model performance
+The collector recorded **144 measured runs across four laptops**. Each laptop completed the same 12 workload configurations three times. Taking the median of each set of repetitions produced **48 examples** for model training and evaluation.
 
-WattOptima uses **CatBoost Regressor** to learn from numeric inputs such as file size and categorical inputs such as CPU model. Each evaluation round trained on three laptops and tested on the fourth.
+| Data group | Recorded information |
+|---|---|
+| Workload | Sample identifier, file type, input size in bytes, and compression level |
+| Hardware | CPU model, architecture, logical core count, and installed RAM |
+| Operating conditions | Operating system, power source, and power mode |
+| Prediction target | `runtime_seconds` — elapsed time to read the input and write the ZIP archive |
 
-| Method | Mean absolute error |
-|---|---:|
-| Workload-median baseline | 198.638 ms |
-| **CatBoost Regressor** | **213.138 ms** |
-| Ridge Regression | 231.563 ms |
+Device and session aliases allow results to be grouped by laptop. The dataset covers the published sample files and the hardware represented by the four participating devices.
 
-Lower error indicates a closer estimate. CatBoost predicted **10 of 48 runtimes within ±20%** of the measured time. The workload-median baseline had the lowest average error on these four laptops.
+## Model and validation
 
-## Setup and run
+**CatBoost Regressor** handles both numerical inputs, such as file size, and categorical inputs, such as CPU model and operating system. V1 uses 150 iterations, a tree depth of 4, and a learning rate of 0.05.
 
-Requires **Python 3.11+** and **Git**. On macOS or Linux:
+Performance was evaluated using **leave-one-laptop-out validation**. Each round trained on three laptops and evaluated the fourth, keeping all measurements from the held-out device together. The evaluation compares CatBoost with Ridge regression and a workload-median baseline. The application uses a CatBoost model fitted on all eligible examples.
+
+## Installation and usage
+
+**Requirements:** Python 3.11 or later and Git.
+
+From a macOS or Linux terminal:
 
 ```bash
 git clone https://github.com/arrathikan/WattOptima.git
@@ -43,23 +47,35 @@ cd WattOptima
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[ui]'
-python -m wattoptima train-runtime --runs-file datasets/wattoptima_runtime_v1.csv --output-dir data/models/runtime
+```
+
+Train the model from the published dataset and launch the application:
+
+```bash
+python -m wattoptima train-runtime \
+  --runs-file datasets/wattoptima_runtime_v1.csv \
+  --output-dir data/models/runtime
+
 python -m streamlit run runtime_app.py
 ```
 
-Open the local address printed by Streamlit. After the first training run, use the last command to reopen the app.
+Open the local address printed by Streamlit. The trained model is saved in `data/models/runtime/`. For later sessions, activate the environment and run the Streamlit command.
 
-To reproduce the evaluation:
+To reproduce the held-out evaluation:
 
 ```bash
-python -m wattoptima check-catboost --predictions-file data/models/runtime/held_out_predictions.csv
+python -m wattoptima check-catboost \
+  --predictions-file data/models/runtime/held_out_predictions.csv
 ```
 
 ## Future implementation
 
-- **Improve runtime estimates.** Collect benchmarks from more laptops, especially slower devices, and test prediction accuracy on new hardware.
-- **Estimate energy use and carbon emissions.** Measure energy consumed per job and use Sri Lanka’s electricity carbon intensity to estimate emissions.
-- **Schedule jobs automatically.** Let users submit a job with a deadline. Use the predicted runtime and current laptop usage to choose a start time, execute the job, and notify the user when it finishes.
+- **Broader hardware coverage.** Collect benchmarks from a wider range of laptops and evaluate the model on additional unseen devices.
+- **Energy and carbon estimates.** Measure energy consumption per job and combine it with Sri Lankan electricity carbon-intensity data to estimate emissions.
+- **Deadline-aware execution.** Let users submit a job and a deadline. Use predicted runtime and current laptop activity to select a start time, run the job, and notify the user upon completion.
+
+## Project information
 
 **Author:** Aravinthan Arrathikasarma\
-**Course:** CM3720 — Machine Learning, University of Moratuwa
+**Course:** CM3720 — Machine Learning, University of Moratuwa\
+**Built with:** Python, [CatBoost](https://catboost.ai/docs/), [scikit-learn](https://scikit-learn.org/stable/), and [Streamlit](https://docs.streamlit.io/)
