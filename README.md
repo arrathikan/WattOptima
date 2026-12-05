@@ -116,13 +116,26 @@ Data collection will be voluntary, consent-based, and designed to avoid collecti
 
 | Dataset | Purpose |
 |---|---|
-| WattOptima Benchmark Dataset | Runtime and resource prediction |
 | Alibaba Cluster Trace | Additional workload analysis |
 | SWEAT / PM100 | Energy consumption research |
 | UK Carbon Intensity Dataset | Carbon intensity forecasting |
 | Open Power System Data | Electricity price analysis |
 
 External datasets will be selected based on availability, licensing, data quality, and compatibility.
+
+## Dataset
+
+Download the [WattOptima V1 runtime benchmark CSV](datasets/wattoptima_runtime_v1.csv). This snapshot contains the **144 measured runs from 4 laptops** used to train the existing V1 demo model.
+
+Each row is one ZIP benchmark repetition at a recorded compression level and power setting. `runtime_seconds` is the elapsed wall-clock time to read the sample and write its compressed ZIP archive. Training takes the median of eligible repetitions within each laptop session, workload, and power setting. The CSV yields **48 training examples** across 4 sessions and 12 workload configurations.
+
+Laptop, session, run, and energy-batch IDs use stable aliases within this snapshot. The dataset keeps the hardware inputs, workload settings, and measured values. Run timestamps and free-text diagnostic fields were omitted.
+
+The training command also runs held-out evaluation on this snapshot.
+
+```bash
+.venv/bin/python -m wattoptima train-runtime --runs-file datasets/wattoptima_runtime_v1.csv --output-dir data/models/runtime-dataset
+```
 
 ## Workload Optimization
 
@@ -168,7 +181,7 @@ Workloads without a feasible execution slot will be marked as unschedulable.
 
 ```text
 WattOptima/
-├── datasets/              # Raw and processed datasets
+├── datasets/              # Shareable runtime benchmark CSV
 ├── notebooks/             # Exploratory analysis and experiments
 ├── ml/                    # ML training and evaluation
 ├── intelligence-service/  # Model inference and forecasting
