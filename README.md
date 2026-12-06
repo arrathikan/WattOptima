@@ -55,11 +55,23 @@ WATTOPTIMA_CATBOOST_MODEL="$PWD/data/models/runtime-accuracy-experiment/runtime_
 
 The experiment saves the fitted bundle locally. Its test-laptop predictions can be reproduced from the published dataset.
 
-### Synthetic benchmark data
+### Adaptive synthetic augmentation
 
-Generate collector-format mock CSVs beside your raw benchmarks with `.venv/bin/python -m wattoptima.mock_data --num-laptops 2 --seed 42`. The `synthetic_<session_id>.csv` exports contain simulated runtimes. Standard import and training use real measurements.
+The adaptive experiment put **96 of 289 held-out real jobs (33.22%)** within ±20% of measured runtime across 23 laptops. The 80% target was unmet. The deployment search selected zero synthetic laptops, so the refreshed CatBoost bundle uses all 289 real jobs. See the [dataset audit, per-laptop scores, and deployment settings](reports/runtime-accuracy/adaptive/README.md).
 
-The [synthetic augmentation experiment](reports/runtime-accuracy/augmentation/README.md) tested 0, 5, and 15 simulated laptops. Joint selection tied the original real-only model at **95 of 289 measured jobs (32.87%)** within ±20%. The real-only model remains selected.
+The experiment searched the ladder 0, 2, 4, 8, 16, and 32 using only inner validation scores to stop or select a candidate. Reproduce it and open the refreshed bundle from the project root.
+
+```bash
+.venv/bin/python -m wattoptima.runtime_augmentation \
+  --runs-file datasets/wattoptima_runtime_v1.csv \
+  --output-dir data/models/runtime-adaptive \
+  --seed 20260413 --max-synthetic-laptops 32
+
+WATTOPTIMA_CATBOOST_MODEL="$PWD/data/models/runtime-adaptive/runtime_catboost.pkl" \
+  .venv/bin/python -m streamlit run runtime_app.py
+```
+
+The benchmark folder is configured in `import_data.py`. This run saved one complete [36-run simulated example](data/mock/adaptive/synthetic_f7fa1c48-c42a-4acb-a89e-fcf08cae126b.csv) alongside those raw files. To generate a different number, use `.venv/bin/python -m wattoptima.mock_data --num-laptops 2 --seed 42`. Filenames follow `synthetic_<session_id>.csv`, and standard import and training use only measured data. The [earlier fixed-count comparison](reports/runtime-accuracy/augmentation/README.md) is available for reference.
 
 ### Four-laptop CatBoost tuning experiment
 
@@ -103,12 +115,6 @@ python -m streamlit run runtime_app.py
 ```
 
 Open the local address printed by Streamlit. The trained model is saved in `data/models/runtime/`. For later sessions, activate the environment and run the Streamlit command.
-
-To launch with a verified bundle stored elsewhere, set the bundle path when starting the app.
-
-```bash
-WATTOPTIMA_CATBOOST_MODEL=/absolute/path/to/runtime_catboost.pkl python -m streamlit run runtime_app.py
-```
 
 To reproduce the held-out evaluation:
 

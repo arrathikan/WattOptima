@@ -13,6 +13,8 @@ Forcing synthetic training raised the hit rate by seven jobs relative to the ori
 
 ## Reproduce
 
+These fixed-count results were produced by the implementation at commit `7b66852`. The current command runs the [adaptive search](../adaptive/README.md).
+
 ```bash
 .venv/bin/python -m wattoptima.runtime_augmentation \
   --runs-file datasets/wattoptima_runtime_v1.csv \
