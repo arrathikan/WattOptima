@@ -20,6 +20,12 @@ REQUIRED_COLUMNS = frozenset((
 ))
 V3_COLUMNS = ("benchmark_group", "input_id", "input_type")
 STATUSES = ("succeeded", "failed", "cancelled")
+SYNTHETIC_PREFIX = "synthetic_"
+SIMULATED_ENERGY_REASON = "simulated"
+
+
+def simulated_row(row: dict[str, str]) -> bool:
+    return row.get("energy_reason", "").strip().lower() == SIMULATED_ENERGY_REASON
 
 GENERATED_BENCHMARK = {
     "benchmark_version": "zip-deflate-v1", "sample_version": "mixed-shake256-v1",

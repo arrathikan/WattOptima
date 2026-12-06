@@ -7,7 +7,7 @@ import pickle
 import sys
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from math import exp, isfinite, log
 from pathlib import Path
 from statistics import fmean
@@ -44,6 +44,7 @@ PREDICTORS = ("baseline", "ridge", "catboost")
 OUTPUT_FILENAMES = (MODEL_FILENAME, RIDGE_FILENAME, CATBOOST_FILENAME, PREDICTIONS_FILENAME, REPORT_FILENAME)
 CATBOOST_FEATURES = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
 CATBOOST_MISSING_CATEGORY = "unknown"
+FORM_MISSING_FIELDS = ("os", "power_source", "power_mode")
 TRAIN_COMMAND = ".venv/bin/python -m wattoptima train-runtime"
 PREDICTION_FIELDS = (
     "training_run_id", "held_out_device_id", "session_id", "benchmark_group", "benchmark_version",
@@ -92,8 +93,10 @@ def predict_ridge(model: Pipeline, features: list[list]) -> list[float]:
     return seconds_from_log(model.predict(features), "Ridge")
 
 
-def catboost_feature_schema() -> dict:
+def catboost_feature_schema(*, target: str = "log") -> dict:
     schema = feature_schema()
+    if target == "raw":
+        schema["target"]["transform"] = "identity"
     return {
         "features": [
             *[dict(field, type="numeric") for field in schema["numeric"]],
@@ -119,25 +122,41 @@ def catboost_features(inputs: Iterable[tuple[Workload, dict]]) -> pd.DataFrame:
     )
 
 
-def fit_catboost(examples: list[RuntimeExample], *, depth: int = 4, iterations: int = 150) -> CatBoostRegressor:
+def form_hardware(hardware: dict) -> dict:
+    return {**hardware, **dict.fromkeys(FORM_MISSING_FIELDS)}
+
+
+def form_examples(examples: list[RuntimeExample]) -> list[RuntimeExample]:
+    return [replace(example, hardware=form_hardware(example.hardware)) for example in examples]
+
+
+def fit_catboost(
+    examples: list[RuntimeExample], *, depth: int = 4, iterations: int = 150, target: str = "log",
+) -> CatBoostRegressor:
     model = CatBoostRegressor(
         iterations=iterations, depth=depth, learning_rate=0.05, random_seed=42, loss_function="RMSE",
         task_type="CPU", thread_count=1, allow_writing_files=False, allow_const_label=True, verbose=False,
         cat_features=list(CATEGORICAL_FEATURES),
     )
-    model.fit(
-        catboost_features((example.workload, example.hardware) for example in examples),
-        [log(example.runtime_seconds) for example in examples],
-    )
+    runtimes = [example.runtime_seconds for example in examples]
+    labels = [log(value) for value in runtimes] if target == "log" else runtimes
+    model.fit(catboost_features((example.workload, example.hardware) for example in examples), labels)
     return model
 
 
-def predict_catboost(model: CatBoostRegressor, inputs: Iterable[tuple[Workload, dict]]) -> list[float]:
+def predict_catboost(
+    model: CatBoostRegressor, inputs: Iterable[tuple[Workload, dict]], *, target: str = "log",
+) -> list[float]:
     try:
         predictions = model.predict(catboost_features(inputs), thread_count=1)
     except CatBoostError as exc:
         raise ValueError(f"CatBoost inference failed. {exc}") from exc
-    return seconds_from_log(predictions, "CatBoost")
+    if target == "log":
+        return seconds_from_log(predictions, "CatBoost")
+    seconds = [float(value) for value in predictions]
+    if any(not isfinite(value) for value in seconds):
+        raise ValueError("CatBoost returned a nonfinite runtime in seconds.")
+    return seconds
 
 
 def seconds_from_log(predictions: Iterable[float], name: str) -> list[float]:
@@ -234,16 +253,23 @@ def evaluate(examples: list[RuntimeExample], training_run_id: str) -> tuple[dict
     }, held_out
 
 
-def fit_bundle(examples: list[RuntimeExample], predictor: str, training_run_id: str) -> dict:
+def fit_bundle(
+    examples: list[RuntimeExample], predictor: str, training_run_id: str, *,
+    depth: int = 4, iterations: int = 150, target: str = "log", form_inputs_only: bool = False,
+) -> dict:
     workloads = sorted({example.workload for example in examples})
     bundle = {
         "training_run_id": training_run_id, "predictor": predictor,
         "supported_workloads": [asdict(workload) for workload in workloads],
     }
     if predictor == "catboost":
+        if form_inputs_only:
+            examples = form_examples(examples)
         return dict(
             bundle, model_version=CATBOOST_MODEL_VERSION, catboost_version=catboost.__version__,
-            feature_schema=catboost_feature_schema(), model=fit_catboost(examples),
+            feature_schema=catboost_feature_schema(target=target), catboost_target=target,
+            form_inputs_only=form_inputs_only,
+            model=fit_catboost(examples, depth=depth, iterations=iterations, target=target),
             training_categories={
                 name: sorted({example.hardware[name] for example in examples if example.hardware[name] is not None})
                 for name in CATEGORICAL_FEATURES if name != "input_type"
@@ -257,6 +283,7 @@ def fit_bundle(examples: list[RuntimeExample], predictor: str, training_run_id: 
 
 def write_training_outputs(
     output: Path, report: dict, predictions: list[dict], bundles: dict[str, dict | None],
+    *, prediction_fields: tuple[str, ...] = PREDICTION_FIELDS,
 ) -> None:
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".wattoptima-runtime-", dir=output) as staging:
@@ -265,7 +292,7 @@ def write_training_outputs(
             json.dump(report, target, ensure_ascii=False, indent=2, allow_nan=False)
             target.write("\n")
         with (temporary / PREDICTIONS_FILENAME).open("w", encoding="utf-8", newline="") as target:
-            writer = csv.DictWriter(target, fieldnames=PREDICTION_FIELDS, lineterminator="\n")
+            writer = csv.DictWriter(target, fieldnames=prediction_fields, lineterminator="\n")
             writer.writeheader()
             writer.writerows(predictions)
         for filename, candidate in bundles.items():
@@ -369,7 +396,9 @@ def load_catboost_bundle(path: Path) -> dict:
         if bundle.get("predictor") != "catboost" or bundle["model_version"] != CATBOOST_MODEL_VERSION:
             raise ValueError(f"{path} must contain a versioned WattOptima CatBoost predictor.")
         run_id = bundle.get("training_run_id")
-        if bundle.get("feature_schema") != catboost_feature_schema() or not isinstance(run_id, str) or not run_id:
+        target = bundle.get("catboost_target", "log")
+        if (target not in ("raw", "log") or bundle.get("feature_schema") != catboost_feature_schema(target=target)
+            or not isinstance(run_id, str) or not run_id):
             raise ValueError(f"{path} has an incompatible runtime feature schema or training run ID.")
         model = bundle.get("model")
         if (
@@ -419,7 +448,13 @@ def predict_runtime(bundle: dict, request: object) -> dict:
     if predictor == "baseline":
         seconds = bundle["model"][configuration.key]
     elif predictor == "catboost":
-        seconds, = predict_catboost(bundle["model"], [(configuration, hardware)])
+        if bundle.get("form_inputs_only"):
+            hardware = form_hardware(hardware)
+        seconds, = predict_catboost(
+            bundle["model"], [(configuration, hardware)], target=bundle.get("catboost_target", "log"),
+        )
+        if seconds <= 0:
+            raise ValueError("CatBoost returned a nonpositive runtime in seconds.")
     else:
         seconds, = predict_ridge(bundle["model"], [feature_vector(configuration, hardware)])
     return {
