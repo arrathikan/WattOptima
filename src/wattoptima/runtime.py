@@ -119,9 +119,9 @@ def catboost_features(inputs: Iterable[tuple[Workload, dict]]) -> pd.DataFrame:
     )
 
 
-def fit_catboost(examples: list[RuntimeExample]) -> CatBoostRegressor:
+def fit_catboost(examples: list[RuntimeExample], *, depth: int = 4, iterations: int = 150) -> CatBoostRegressor:
     model = CatBoostRegressor(
-        iterations=150, depth=4, learning_rate=0.05, random_seed=42, loss_function="RMSE",
+        iterations=iterations, depth=depth, learning_rate=0.05, random_seed=42, loss_function="RMSE",
         task_type="CPU", thread_count=1, allow_writing_files=False, allow_const_label=True, verbose=False,
         cat_features=list(CATEGORICAL_FEATURES),
     )

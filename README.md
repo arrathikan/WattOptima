@@ -35,6 +35,23 @@ Device and session aliases allow results to be grouped by device. The dataset co
 
 Performance was evaluated using **leave-one-device-out validation**. Each round trained on the other 19 devices and evaluated the held-out device, keeping all of its sessions and measurements together. The evaluation compares CatBoost with Ridge regression and a workload-median baseline. The application uses a CatBoost model fitted on all eligible examples.
 
+### Four-laptop CatBoost tuning experiment
+
+This comparison uses the original version of `datasets/wattoptima_runtime_v1.csv`, with 144 runs and 48 examples from four laptops. Extract that version from Git and run the experiment from the repository root with the runtime dependencies installed.
+
+```bash
+mkdir -p data/processed/runtime-tuning
+git show ca538f9e5b36eeb4e62ca84693acad935b7608db:datasets/wattoptima_runtime_v1.csv \
+  > data/processed/runtime-tuning/wattoptima_runtime_v1.csv
+.venv/bin/python -m wattoptima.runtime_tuning \
+  --runs-file data/processed/runtime-tuning/wattoptima_runtime_v1.csv \
+  --output-dir data/models/runtime-tuning
+```
+
+The four candidates use depth and iteration pairs **(2, 75)**, **(2, 150)**, **(4, 75)**, and **(4, 150)**. Every fit uses learning rate 0.05 and seed 42. Within each outer fold, the three training laptops take turns as the inner validation laptop. The candidate with the lowest mean of their MAEs in seconds is selected. Exact ties favor shallower trees, then fewer iterations. The selected model, original V1, and workload-median baseline are evaluated on the same outer held-out laptop.
+
+Across these four laptops, tuned CatBoost had **215.422 ms** MAE, original V1 had **213.138 ms**, and the baseline had **198.638 ms**, with each laptop weighted equally. Tuning increased the average error by **2.283 ms** relative to original V1. The workload-median baseline had the lowest MAE. The experiment saves per-laptop results in `outer_summary.csv`, inner scores in `inner_validation.csv`, and the 48 held-out predictions in `outer_predictions.csv`.
+
 ## Installation and usage
 
 **Requirements:** Python 3.11 or later and Git.
