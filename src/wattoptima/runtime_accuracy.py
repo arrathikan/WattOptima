@@ -93,12 +93,12 @@ def select_settings(
     ]
 
 
-def metrics(jobs: list[dict], method: str) -> dict:
+def metrics(jobs: list[dict], method: str, *, prediction_column: str | None = None) -> dict:
     errors = defaultdict(list)
     hits = one_second = 0
     for row in jobs:
         actual = Decimal(str(row[MEASURED]))
-        predicted = Decimal(str(row[PREDICTION_COLUMNS[method]]))
+        predicted = Decimal(str(row[prediction_column or PREDICTION_COLUMNS[method]]))
         hits += within_twenty_percent(actual, predicted)
         one_second += (actual <= 1) == (predicted <= 1)
         errors[row[DEVICE]].append(float(abs(actual - predicted)))

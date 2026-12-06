@@ -6,7 +6,7 @@ from math import isfinite, log, nan
 from statistics import median_low, median_high
 
 from .benchmark_schema import (
-    BUNDLED_INPUTS, FILE_COMPARISONS, Combination, generated_input_fields, matches_size_baseline,
+    BUNDLED_INPUTS, FILE_COMPARISONS, Combination, generated_input_fields, matches_size_baseline, simulated_row,
 )
 from .benchmarks import positive_int, valid_float
 
@@ -106,6 +106,9 @@ def build_examples(rows: list[dict[str, str]]) -> tuple[list[RuntimeExample], di
     groups = defaultdict(list)
     discarded = Counter()
     for row in rows:
+        if simulated_row(row):
+            discarded["simulated_run"] += 1
+            continue
         device, session, run = (row[field].strip() for field in ("device_id", "session_id", "run_id"))
         if not all((device, session, run)):
             discarded["missing_identifier"] += 1

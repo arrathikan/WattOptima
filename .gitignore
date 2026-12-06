@@ -10,6 +10,7 @@ dist/
 /data/processed/
 /data/analysis/
 /data/models/
+synthetic_*.csv
 wattoptima-*.csv
 release_generation_yearly_global.csv
 benchmark_runs.csv

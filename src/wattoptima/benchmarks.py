@@ -16,14 +16,17 @@ from .benchmark_schema import (
     IDENTIFIERS,
     REQUIRED_COLUMNS,
     STATUSES,
+    SYNTHETIC_PREFIX,
     V3_COLUMNS,
     Combination,
     combination,
+    simulated_row,
 )
 
 RUNS_FILENAME = "benchmark_runs.csv"
 REPORT_FILENAME = "validation_report.json"
 DEFAULT_BENCHMARK_DIR = Path("data/raw/benchmarks")
+LOCAL_BENCHMARK_DIR = Path("~/Desktop/WattOptima/WattOptima-Benchmark-Results")
 DEFAULT_OUTPUT_DIR = Path("data/processed")
 
 
@@ -267,18 +270,21 @@ def import_benchmarks(
     if not source.is_dir():
         raise NotADirectoryError(f"Benchmark directory does not exist or is not a directory: {source}")
     excluded = excluded_file.expanduser().resolve() if excluded_file is not None else None
-    paths = sorted(
+    csv_paths = sorted(
         path for path in source.iterdir()
         if path.suffix.lower() == ".csv" and path.is_file() and path.resolve() != excluded
     )
+    paths = [path for path in csv_paths if not path.name.lower().startswith((SYNTHETIC_PREFIX, "mock_laptop_"))]
     issues: list[dict] = []
     if not paths:
         issue(issues, "no_csv_files", "Place collector CSV files in the benchmark directory.")
     rows = []
-    rows_read = 0
+    rows_read = skipped_simulated_rows = 0
     for path in paths:
         file_rows, file_count = read_rows(path, issues)
-        rows.extend(file_rows)
+        measured = [row for row in file_rows if not simulated_row(row.values)]
+        rows.extend(measured)
+        skipped_simulated_rows += len(file_rows) - len(measured)
         rows_read += file_count
     imported, duplicates, conflicts = select_runs(rows, issues)
     observed_sessions = defaultdict(list)
@@ -298,6 +304,7 @@ def import_benchmarks(
         "status": ("partial" if errors else "ok") if imported else "failed",
         "totals": {
             "files_scanned": len(paths), "rows_read": rows_read,
+            "skipped_simulated_files": len(csv_paths) - len(paths), "skipped_simulated_rows": skipped_simulated_rows,
             "devices": len({row.values["device_id"] for row in imported}),
             "sessions": len(imported_sessions),
             "unique_runs": len(imported), "duplicate_rows": duplicates,
