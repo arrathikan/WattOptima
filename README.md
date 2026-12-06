@@ -35,6 +35,26 @@ Device and session aliases allow results to be grouped by device. The dataset co
 
 Performance was evaluated using **leave-one-device-out validation**. Each round held out one device with all of its sessions and measurements, trained on the other devices, and evaluated the held-out device. The evaluation compares CatBoost with Ridge regression and a workload-median baseline. The application uses a CatBoost model fitted on all eligible examples.
 
+### Eight-configuration runtime accuracy experiment
+
+The best result in this experiment was **32.87% within ±20% of measured runtime (95 of 289 jobs across 23 held-out laptops)**. The 80% target was unmet. Nested tuning used depth 2 or 4, 75 or 150 iterations, and raw or log runtime. The refreshed bundle uses the original settings because they scored higher than the tuned approach. See the [dataset audit, per-laptop and workload results](reports/runtime-accuracy/README.md) and the [simulated CSVs for importer testing](data/mock/README.md).
+
+With the runtime dependencies installed, run the experiment from the repository root and launch Streamlit with its bundle.
+
+```bash
+.venv/bin/python -m wattoptima.runtime_accuracy \
+  --runs-file datasets/wattoptima_runtime_v1.csv \
+  --output-dir data/models/runtime-accuracy-experiment
+
+.venv/bin/python -m wattoptima check-catboost \
+  --predictions-file data/models/runtime-accuracy-experiment/held_out_predictions.csv
+
+WATTOPTIMA_CATBOOST_MODEL="$PWD/data/models/runtime-accuracy-experiment/runtime_catboost.pkl" \
+  .venv/bin/python -m streamlit run runtime_app.py
+```
+
+The experiment saves the fitted bundle locally. Its test-laptop predictions can be reproduced from the published dataset.
+
 ### Four-laptop CatBoost tuning experiment
 
 This comparison uses the original version of `datasets/wattoptima_runtime_v1.csv`, with 144 runs and 48 examples from four laptops. Extract that version from Git and run the experiment from the repository root with the runtime dependencies installed.
