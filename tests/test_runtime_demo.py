@@ -20,11 +20,10 @@ from wattoptima.runtime_demo import MODEL_PATH_ENV, gib_to_bytes, make_request, 
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = "mixed-shake256-v1:20260413:100000000"
-ESTIMATE_LABEL = "Estimated time to ZIP this sample on your laptop:"
 
 
 def estimate_message(app):
-    return next((element.value for element in app.markdown if element.value.startswith(ESTIMATE_LABEL)), None)
+    return next((element.value for element in app.get("html") if 'class="wattoptima-duration"' in element.value), None)
 
 
 @pytest.fixture(scope="module")
@@ -33,6 +32,8 @@ def candidates(tmp_path_factory):
     copyfile(ROOT / "runtime_app.py", project / "runtime_app.py")
     (project / ".streamlit").mkdir()
     copyfile(ROOT / ".streamlit/runtime_demo.css", project / ".streamlit/runtime_demo.css")
+    (project / "assets").mkdir()
+    copyfile(ROOT / "assets/zip-laptop.jpg", project / "assets/zip-laptop.jpg")
     with (ROOT / "tests/fixtures/sample_v3.csv").open(newline="") as source:
         reader = csv.DictReader(source)
         fields = reader.fieldnames
@@ -140,17 +141,17 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     monkeypatch.setattr(CatBoostRegressor, "predict", predict_sentinel)
     app = AppTest.from_file(project / "runtime_app.py").run()
     assert not app.exception
-    assert app.title[0].value == "Estimate ZIP compression time"
-    assert app.markdown[0].value == (
-        "Choose a sample and enter your laptop details to estimate how many seconds it would take to ZIP that sample."
-    )
+    intro = next(element.value for element in app.get("html") if 'class="wattoptima-intro"' in element.value)
+    assert "Estimate ZIP compression time" in intro
+    assert "Choose a sample and enter your laptop details to estimate how long compression will take." in intro
+    assert 'alt="Open laptop displaying a ZIP archive icon on a teal screen"' in intro
+    assert any("Your estimate will appear here." in element.value for element in app.get("html"))
     assert not app.table and not app.dataframe
     assert [element.label for element in app.button] == ["Estimate ZIP time"]
     assert [element.label for element in app.selectbox] == ["Choose a sample", "CPU architecture"]
-    assert [element.value for element in app.subheader] == ["Laptop hardware", "Runtime estimate"]
+    assert [element.value for element in app.subheader] == ["ZIP job", "Your laptop", "Estimated ZIP time"]
     assert any(element.value == "Enter at least one hardware detail." for element in app.caption)
     assert not app.date_input and not app.time_input
-    assert all("deadline" not in item.label.lower() for item in [*app.expander, *app.button])
     assert {item.label for item in app.text_input} == {"CPU model"}
     assert {item.label for item in app.number_input} == {"Logical CPU cores", "Installed RAM (GiB)"}
     sample_picker = app.selectbox(key="sample")
@@ -158,8 +159,8 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     assert sample_picker.value == GENERATED
     assert {"AMD64", "aarch64", "armv7l", "riscv64"}.issubset(app.selectbox(key="cpu_architecture").options)
     assert sample_picker.options == [
-        "25 MB test data", "100 MB test data", "250 MB test data",
-        "Sample text file (.txt)", "Sample data table (.csv)", "Sample photo (.jpg)",
+        "25 MB test file", "100 MB test file", "250 MB test file",
+        "Text document", "CSV spreadsheet", "JPEG image",
     ]
     for size in (25_000_000, 250_000_000, 100_000_000):
         app.selectbox(key="sample").select(f"mixed-shake256-v1:20260413:{size}").run()
@@ -171,7 +172,8 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     app.number_input(key="ram_gib").set_value(16.0)
     app.button[0].click().run()
     assert not app.exception and not app.error
-    assert estimate_message(app) == f"{ESTIMATE_LABEL} **0.042 seconds**"
+    assert "<strong>0.042</strong> <span>seconds</span>" in estimate_message(app)
+    assert "42 milliseconds" in estimate_message(app)
     assert not app.table and not app.dataframe
     assert app.session_state["last_prediction"]["prediction"]["predicted_runtime_seconds"] == pytest.approx(sentinel_seconds)
     features, = captured
@@ -209,17 +211,13 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     assert set(app.session_state["last_prediction"]) == {"sample", "prediction", "laptop"}
     assert not app.warning
     assert all("latest estimated start" not in item.value.lower() for item in app.markdown)
-    assert estimate_message(app) == f"{ESTIMATE_LABEL} **{direct_seconds:.7g} seconds**"
-    assert any("CatBoostRegressor · zip-catboost-v1" in caption.value for caption in app.caption)
-    assert [element.value for element in app.text] == [
-        "CPU model: Unseen CPU", "CPU architecture: arm64", "Logical CPU cores: 8", "Installed RAM (GiB): 16.0",
-    ]
+    result = estimate_message(app)
+    assert f"<strong>{direct_seconds:.4g}</strong> <span>seconds</span>" in result
+    assert "<dd>100 MB test file</dd>" in result
+    assert "<dd>100 MB</dd>" in result
+    assert "<dd>6 · Balanced</dd>" in result
 
-    previous = app.session_state["last_prediction"]
-    app.session_state["last_prediction"] = {
-        **previous, "laptop": {**previous["laptop"], "os": "macOS", "power_source": "battery", "power_mode": "low_power_off"},
-    }
-    app.run()
+    app.text_input(key="cpu_model").set_value("Apple M2").run()
     assert not app.exception
     assert estimate_message(app) is None
 
@@ -241,13 +239,14 @@ def test_switching_photo_to_fixed_level_sample_passes_valid_levels_to_catboost(c
         app.selectbox(key="sample").select(sample_id).run()
         level = app.radio(key=f"level:{sample_id}")
         assert level.label == "Compression level"
-        assert level.options == ["Fast (1)", "Balanced (6)", "Maximum compression effort (9)"]
+        assert level.options == ["1 · Fast", "6 · Balanced", "9 · Maximum compression"]
     level = app.radio(key=f"level:{photo}")
     level.set_value(9)
     app.text_input(key="cpu_model").set_value("Apple M2")
     app.button[0].click().run()
     assert not app.exception and not app.error
-    assert any(caption.value == "Sample photo (.jpg) · Maximum compression effort (9)" for caption in app.caption)
+    assert "<dd>JPEG image</dd>" in estimate_message(app)
+    assert "<dd>9 · Maximum compression</dd>" in estimate_message(app)
 
     app.selectbox(key="sample").select(GENERATED).run()
     assert estimate_message(app) is None

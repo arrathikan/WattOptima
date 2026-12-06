@@ -78,6 +78,12 @@ python -m streamlit run runtime_app.py
 
 Open the local address printed by Streamlit. The trained model is saved in `data/models/runtime/`. For later sessions, activate the environment and run the Streamlit command.
 
+To launch with a verified bundle stored elsewhere, set the bundle path when starting the app.
+
+```bash
+WATTOPTIMA_CATBOOST_MODEL=/absolute/path/to/runtime_catboost.pkl python -m streamlit run runtime_app.py
+```
+
 To reproduce the held-out evaluation:
 
 ```bash

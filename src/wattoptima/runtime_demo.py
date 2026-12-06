@@ -9,10 +9,10 @@ from .runtime_data import Workload, category
 MODEL_PATH_ENV = "WATTOPTIMA_CATBOOST_MODEL"
 BYTES_PER_GIB = 2**30
 FILE_TYPES = {
-    "generated": "test data",
-    "txt": "Sample text file (.txt)",
-    "csv": "Sample data table (.csv)",
-    "jpg": "Sample photo (.jpg)",
+    "generated": "Generated data",
+    "txt": "Text document",
+    "csv": "CSV spreadsheet",
+    "jpg": "JPEG image",
 }
 
 
@@ -25,10 +25,17 @@ class Sample:
 
     @property
     def label(self) -> str:
-        label = FILE_TYPES[self.input_type]
         if self.input_type == "generated":
-            return f"{self.input_bytes / 1_000_000:g} MB {label}"
-        return label
+            return f"{self.size_label} test file"
+        return FILE_TYPES[self.input_type]
+
+    @property
+    def size_label(self) -> str:
+        if self.input_bytes >= 1_000_000:
+            return f"{self.input_bytes / 1_000_000:g} MB"
+        if self.input_bytes >= 1_000:
+            return f"{self.input_bytes / 1_000:g} kB"
+        return f"{self.input_bytes} bytes"
 
 
 def supported_samples(bundle: dict) -> dict[str, Sample]:
