@@ -46,6 +46,10 @@ def read_runtime(row: dict[str, str], column: str, record: int) -> Decimal:
     return value
 
 
+def within_twenty_percent(actual: Decimal, predicted: Decimal) -> bool:
+    return LOWER_BOUND * actual <= predicted <= UPPER_BOUND * actual
+
+
 def summarize(rows: list[dict[str, str]], threshold: Decimal) -> Performance:
     if not rows:
         raise ValueError("The CSV contains no held-out examples.")
@@ -63,7 +67,7 @@ def summarize(rows: list[dict[str, str]], threshold: Decimal) -> Performance:
             raise ValueError(f"Record {record} must have a positive {MEASURED}.")
         predicted = read_runtime(row, PREDICTED, record)
         # Compare the CSV's decimal values so a boundary is not lost to binary rounding.
-        within_tolerance += LOWER_BOUND * actual <= predicted <= UPPER_BOUND * actual
+        within_tolerance += within_twenty_percent(actual, predicted)
         classifications[actual <= threshold, predicted <= threshold] += 1
         error = abs(predicted - actual)
         errors_by_laptop[laptop].append(error)
