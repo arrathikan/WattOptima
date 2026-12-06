@@ -11,9 +11,9 @@ WattOptima estimates ZIP compression time before a job runs. It uses a CatBoost 
 
 ## Using WattOptima
 
-1. **Choose a workload.** Select 25 MB, 100 MB, or 250 MB of generated test data, or a bundled TXT, CSV, or JPEG sample.
-2. **Set the compression level.** Generated workloads use level 6. Bundled samples support levels 1, 6, and 9.
-3. **Enter laptop details.** Provide at least one hardware detail, such as CPU model, logical core count, or RAM. Operating system and power settings provide additional context.
+1. **Choose a sample.** Select 25 MB, 100 MB, or 250 MB of generated test data, or a bundled TXT, CSV, or JPEG sample.
+2. **Set the compression level when prompted.** Generated workloads use level 6 automatically. Bundled samples offer levels 1, 6, and 9.
+3. **Enter laptop hardware.** Provide at least one of CPU model, CPU architecture, logical core count, or RAM.
 4. **Select Estimate ZIP time.** The application displays the predicted duration in seconds.
 
 ## Benchmark dataset

@@ -19,43 +19,21 @@ ZIP_LEVELS = {
     9: "Maximum compression effort (9)",
 }
 CPU_ARCHITECTURES = ("arm64", "aarch64", "x86_64", "AMD64", "x86", "i686", "armv7l", "riscv64", "ppc64le")
-POWER_SOURCE_LABELS = {"ac": "Plugged in (AC)", "battery": "Battery"}
-POWER_MODE_LABELS = {
-    "automatic": "Automatic", "low_power": "Low Power", "low_power_off": "Low Power off",
-    "high_power": "High Power", "plan_balanced": "Balanced plan", "plan_power_saver": "Power Saver plan",
-    "plan_high_performance": "High Performance plan",
-    "low-power": "Low power (Linux)", "cool": "Cool", "quiet": "Quiet", "balanced": "Balanced (Linux)",
-    "balanced-performance": "Balanced performance (Linux)", "performance": "Performance (Linux)",
-}
-LAPTOP_LABELS = {
+HARDWARE_LABELS = {
     "cpu_model": "CPU model", "cpu_architecture": "CPU architecture", "logical_core_count": "Logical CPU cores",
-    "ram_gib": "Installed RAM (GiB)", "os": "Operating system", "power_source": "Power source",
-    "power_mode": "Power mode",
+    "ram_gib": "Installed RAM (GiB)",
 }
 
 
-def category_input(field, categories, *, usual=(), labels=None, placeholder="Leave blank if unknown", disabled=False):
-    choices = list(dict.fromkeys((*categories.get(field, []), *usual)))
-    return st.selectbox(
-        LAPTOP_LABELS[field], choices, index=None, placeholder=placeholder, key=field,
-        format_func=lambda value: (labels or {}).get(value, value),
-        accept_new_options=labels is None, disabled=disabled,
-    )
-
-
-def laptop_inputs(categories, disabled):
-    st.subheader("Laptop details")
-    st.caption("Enter a CPU model, architecture, core count, or RAM to get an estimate. Add other details if you know them.")
+def laptop_inputs(architectures, disabled):
+    st.subheader("Laptop hardware")
+    st.caption("Enter at least one hardware detail.")
     cpu_model = st.text_input("CPU model", placeholder="e.g. Apple M2", key="cpu_model", disabled=disabled)
-    architecture, operating_system = st.columns(2)
-    with architecture:
-        cpu_architecture = category_input(
-            "cpu_architecture", categories, usual=CPU_ARCHITECTURES,
-            placeholder="Choose or type an architecture", disabled=disabled,
-        )
-        st.caption("Press Enter to use an architecture you type.")
-    with operating_system:
-        laptop_os = category_input("os", categories, usual=("macOS", "Windows", "Linux"), disabled=disabled)
+    choices = list(dict.fromkeys((*architectures, *CPU_ARCHITECTURES)))
+    cpu_architecture = st.selectbox(
+        "CPU architecture", choices, index=None, placeholder="Choose or type an architecture",
+        key="cpu_architecture", accept_new_options=True, disabled=disabled,
+    )
     cores, memory = st.columns(2)
     with cores:
         logical_core_count = st.number_input(
@@ -66,18 +44,9 @@ def laptop_inputs(categories, disabled):
             "Installed RAM (GiB)", min_value=0.01, value=None, step=0.5, format="%.2f",
             key="ram_gib", disabled=disabled,
         )
-    source, mode = st.columns(2)
-    with source:
-        power_source = category_input(
-            "power_source", categories, usual=tuple(POWER_SOURCE_LABELS), labels=POWER_SOURCE_LABELS, disabled=disabled,
-        )
-    with mode:
-        power_mode = category_input(
-            "power_mode", categories, usual=tuple(POWER_MODE_LABELS), labels=POWER_MODE_LABELS, disabled=disabled,
-        )
     return {
         "cpu_model": cpu_model, "cpu_architecture": cpu_architecture, "logical_core_count": logical_core_count,
-        "ram_gib": ram_gib, "os": laptop_os, "power_source": power_source, "power_mode": power_mode,
+        "ram_gib": ram_gib,
     }
 
 
@@ -95,19 +64,19 @@ def render_result(submitted):
         f"CatBoostRegressor · {prediction['model_version']} · Run {prediction['training_run_id'][:8]}"
     )
     with st.expander("Submitted laptop details"):
-        for field, value in submitted["laptop"].items():
-            labels = {"power_source": POWER_SOURCE_LABELS, "power_mode": POWER_MODE_LABELS}.get(field, {})
+        for field, label in HARDWARE_LABELS.items():
+            value = submitted["laptop"].get(field)
             value = value.strip() if isinstance(value, str) else value
-            displayed = "Unknown" if value in (None, "") else labels.get(value, value)
-            st.text(f"{LAPTOP_LABELS[field]}: {displayed}")
+            displayed = "Unknown" if value in (None, "") else value
+            st.text(f"{label}: {displayed}")
 
 
 def render_manual(model_path):
-    bundle, samples, categories = None, {}, {}
+    bundle, samples, architectures = None, {}, []
     try:
         candidate = load_catboost_bundle(model_path.expanduser())
         samples = supported_samples(candidate)
-        categories = candidate["training_categories"]
+        architectures = candidate["training_categories"].get("cpu_architecture", [])
         bundle = candidate
     except (OSError, ValueError, RuntimeError) as exc:
         st.error(f"CatBoost model unavailable. {exc}")
@@ -129,26 +98,24 @@ def render_manual(model_path):
         if previous is not None and (
             bundle is None or previous["prediction"]["training_run_id"] != bundle["training_run_id"]
             or previous["sample"].input_id != input_id
+            or previous["laptop"].keys() != HARDWARE_LABELS.keys()
         ):
             st.session_state.pop("last_prediction")
         with st.form("runtime_prediction", border=False, enter_to_submit=False):
-            level = None
-            if sample and sample.input_type == "generated":
-                level = sample.levels[0]
-                st.write(f"Compression level: {ZIP_LEVELS[level]}")
-            elif sample:
+            level = sample.levels[0] if sample else None
+            if sample and len(sample.levels) > 1:
                 level = st.radio(
                     "Compression level", sample.levels, key=f"level:{input_id}",
                     format_func=ZIP_LEVELS.__getitem__,
                 )
-            laptop = laptop_inputs(categories, disabled=not available)
+            laptop = laptop_inputs(architectures, disabled=not available)
             submitted = st.form_submit_button(
                 "Estimate ZIP time", type="primary", disabled=not sample, width="stretch",
             )
         if submitted and sample:
             st.session_state.pop("last_prediction", None)
             try:
-                request = make_request(sample, level, **laptop)
+                request = make_request(sample, level, **laptop, os=None, power_source=None, power_mode=None)
             except ValueError as exc:
                 st.error(str(exc))
             else:
