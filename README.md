@@ -55,6 +55,12 @@ WATTOPTIMA_CATBOOST_MODEL="$PWD/data/models/runtime-accuracy-experiment/runtime_
 
 The experiment saves the fitted bundle locally. Its test-laptop predictions can be reproduced from the published dataset.
 
+### Synthetic benchmark data
+
+Generate collector-format mock CSVs beside your raw benchmarks with `.venv/bin/python -m wattoptima.mock_data --num-laptops 2 --seed 42`. The `synthetic_<session_id>.csv` exports contain simulated runtimes. Standard import and training use real measurements.
+
+The [synthetic augmentation experiment](reports/runtime-accuracy/augmentation/README.md) tested 0, 5, and 15 simulated laptops. Joint selection tied the original real-only model at **95 of 289 measured jobs (32.87%)** within ±20%. The real-only model remains selected.
+
 ### Four-laptop CatBoost tuning experiment
 
 This comparison uses the original version of `datasets/wattoptima_runtime_v1.csv`, with 144 runs and 48 examples from four laptops. Extract that version from Git and run the experiment from the repository root with the runtime dependencies installed.

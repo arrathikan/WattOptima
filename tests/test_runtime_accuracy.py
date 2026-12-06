@@ -1,4 +1,3 @@
-import csv
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -8,7 +7,7 @@ import pytest
 
 from wattoptima import runtime_accuracy as accuracy
 from wattoptima.analysis import RUN_FIELDS, read_table
-from wattoptima.benchmarks import import_benchmarks
+from wattoptima.benchmarks import read_rows, validate_row
 from wattoptima.runtime import fit_bundle, predict_runtime
 from wattoptima.runtime_data import build_examples
 
@@ -58,17 +57,18 @@ def test_raw_bundle_predicts_seconds_without_exponentiating():
     assert bundle["feature_schema"]["target"]["transform"] == "identity"
 
 
-def test_mock_sessions_import_in_isolation(tmp_path):
+def test_mock_sessions_pass_collector_reader_in_isolation():
     source = ROOT / "datasets/wattoptima_runtime_v1.csv"
     before = source.read_bytes()
-    report = import_benchmarks(ROOT / "data/mock", tmp_path)
-    assert report["status"] == "ok"
-    assert report["totals"]["unique_runs"] == 72
-    assert report["totals"]["devices"] == report["totals"]["sessions"] == 2
-    with (tmp_path / "benchmark_runs.csv").open(newline="") as imported:
-        rows = list(csv.DictReader(imported))
+    rows = []
+    for file in sorted((ROOT / "data/mock").glob("mock_laptop_*.csv")):
+        issues = []
+        imported, count = read_rows(file, issues)
+        assert count == len(imported) == 36
+        assert all(validate_row(row, issues) for row in imported) and not issues
+        rows.extend(row.values for row in imported)
     assert sorted(Counter(row["session_id"] for row in rows).values()) == [36, 36]
-    assert len(build_examples(rows)[0]) == 24
+    assert len(rows) == 72 and not build_examples(rows)[0]
     assert all(UUID(row[field]).version == 4 for row in rows for field in ("device_id", "session_id", "run_id"))
     assert not {row["device_id"] for row in rows} & {
         row["device_id"] for row in read_table(source, RUN_FIELDS, "Measured benchmarks")
