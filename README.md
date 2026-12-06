@@ -18,7 +18,7 @@ WattOptima estimates ZIP compression time before a job runs. It uses a CatBoost 
 
 ## Benchmark dataset
 
-The collector recorded **144 measured runs across four laptops**. Each laptop completed the same 12 workload configurations three times. Taking the median of each set of repetitions produced **48 examples** for model training and evaluation.
+The published dataset contains **757 measured runs from 20 devices across 22 sessions**. In 21 sessions, the collector ran each of the 12 workload configurations three times. One session recorded a single successful run. The trainer takes the median of the available repetitions for each device, session, workload, and power setting, producing **253 examples** for training and evaluation.
 
 | Data group | Recorded information |
 |---|---|
@@ -27,13 +27,13 @@ The collector recorded **144 measured runs across four laptops**. Each laptop co
 | Operating conditions | Operating system, power source, and power mode |
 | Prediction target | `runtime_seconds` — elapsed time to read the input and write the ZIP archive |
 
-Device and session aliases allow results to be grouped by laptop. The dataset covers the published sample files and the hardware represented by the four participating devices.
+Device and session aliases allow results to be grouped by device. The dataset covers the published sample files and the hardware represented by the participating devices.
 
 ## Model and validation
 
 **CatBoost Regressor** handles both numerical inputs, such as file size, and categorical inputs, such as CPU model and operating system. V1 uses 150 iterations, a tree depth of 4, and a learning rate of 0.05.
 
-Performance was evaluated using **leave-one-laptop-out validation**. Each round trained on three laptops and evaluated the fourth, keeping all measurements from the held-out device together. The evaluation compares CatBoost with Ridge regression and a workload-median baseline. The application uses a CatBoost model fitted on all eligible examples.
+Performance was evaluated using **leave-one-device-out validation**. Each round trained on the other 19 devices and evaluated the held-out device, keeping all of its sessions and measurements together. The evaluation compares CatBoost with Ridge regression and a workload-median baseline. The application uses a CatBoost model fitted on all eligible examples.
 
 ## Installation and usage
 
