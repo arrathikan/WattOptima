@@ -10,6 +10,7 @@ from wattoptima import mock_data
 from wattoptima import runtime_augmentation as augmentation
 from wattoptima.analysis import RUN_FIELDS, read_table
 from wattoptima.benchmarks import import_benchmarks, read_rows, validate_row
+from wattoptima.runtime import CATBOOST_FILENAME, load_catboost_bundle
 from wattoptima.runtime_data import build_examples
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,17 +95,40 @@ def test_augmentation_validates_on_real_laptops_outside_training_and_generation(
         assert validation_laptops <= devices
         assert donors == devices - validation_laptops
         model_splits.add((frozenset(donors), len({e.device_id for e in train} - devices), settings))
-        return [1.0] * len(validation)
+        return [2.0] * len(validation)
 
     monkeypatch.setattr(augmentation, "simulate_sessions", simulate)
     monkeypatch.setattr(augmentation, "predict_for_settings", predict)
-    jobs, folds, validation = augmentation.evaluate(examples, seed=42)
+    jobs, folds, validation = augmentation.evaluate(examples, seed=42, counts=augmentation.synthetic_sizes(32))
     assert len(donor_splits) == 10
-    assert {count for donors, count, _ in model_splits if len(donors) == 2} == {0, 5, 15}
+    assert {count for donors, count, _ in model_splits if len(donors) == 2} == {0, 2, 4}
     assert len(validation) == 4 * 24
     assert len(jobs) == len(examples)
     assert sorted(job["example_index"] for job in jobs) == list(range(1, len(examples) + 1))
-    assert all(row["synthetic_laptops"] == 0 for row in folds if row["method"] == "allow_zero")
+    assert all(row["synthetic_laptops"] == 0 for row in folds if row["method"] == "selected")
+    assert all(row["search_stop_reason"] == "two_increases_without_improvement" for row in folds)
+
+
+@pytest.mark.parametrize(("cap", "hits", "attempts", "selected_count", "reason"), [
+    (32, {0: 1, 2: 8}, [0, 2], 2, "target_reached"),
+    (32, {0: 5, 2: 5, 4: 5}, [0, 2, 4], 0, "two_increases_without_improvement"),
+    (32, {0: 5, 2: 5, 4: 6, 8: 6, 16: 7, 32: 4}, [0, 2, 4, 8, 16, 32], 16, "cap_reached"),
+    (3, {0: 1, 2: 5}, [0, 2], 2, "cap_reached"),
+    (0, {0: 1}, [0], 0, "cap_reached"),
+])
+def test_adaptive_search_stops_early_and_breaks_ties_by_count_then_mae(cap, hits, attempts, selected_count, reason):
+    attempted = []
+    high_mae, low_mae = augmentation.CANDIDATES[:2]
+
+    def scores(count):
+        attempted.append(count)
+        return [(high_mae, hits[count], 100 - count), (low_mae, hits[count], 90 - count)]
+
+    result, real_only, _, stopped = augmentation.search_counts(augmentation.synthetic_sizes(cap), 10, scores)
+    assert attempted == attempts
+    assert result == augmentation.Candidate(selected_count, low_mae)
+    assert real_only == augmentation.Candidate(0, low_mae)
+    assert stopped == reason
 
 
 def test_synthetic_generation_cannot_use_incomplete_single_configuration():
@@ -112,3 +136,45 @@ def test_synthetic_generation_cannot_use_incomplete_single_configuration():
     assert mock_data.simulate_sessions(templates[:1], 0, 11) == []
     with pytest.raises(ValueError, match="requires a complete"):
         mock_data.simulate_sessions(templates[:1], 1, 11)
+
+
+@pytest.mark.parametrize(("helpful", "selected_count", "exported_count"), [(False, 0, 1), (True, 2, 2)])
+def test_deployment_refits_all_real_laptops_and_exports_selected_simulations(
+    tmp_path, monkeypatch, helpful, selected_count, exported_count,
+):
+    fixture = ROOT / "tests/fixtures/sample_v3.csv"
+    rows = read_table(fixture, RUN_FIELDS, "Fixture")
+    devices = {"one", "two", "three", "four"}
+    measured = tmp_path / "measured.csv"
+    with measured.open("w", newline="") as target:
+        writer = csv.DictWriter(target, tuple(rows[0]))
+        writer.writeheader()
+        for device in sorted(devices):
+            writer.writerows(
+                {**row, "device_id": device, "session_id": device, "run_id": f"{device}-{index}"}
+                for index, row in enumerate(rows)
+            )
+
+    def predict(train, validation, settings):
+        simulated = any(job.device_id not in devices for job in train)
+        assert all(job.device_id in devices for job in validation)
+        multiplier = 1.0 if simulated == helpful else 2.0
+        return [multiplier * job.runtime_seconds for job in validation]
+
+    monkeypatch.setattr(augmentation, "predict_for_settings", predict)
+    output = tmp_path / "deployment"
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    report = augmentation.run_experiment(measured, output, seed=123, cap=2, synthetic_output=exports)
+    assert report["real_jobs"] == 48
+    assert report["final_synthetic_laptops"] == selected_count
+    assert report["exported_synthetic_sessions"] == exported_count
+    for path in exports.glob("synthetic_*.csv"):
+        issues = []
+        examples, count = read_rows(path, issues)
+        assert count == 36 and all(validate_row(row, issues) for row in examples)
+        assert not issues
+    assert sorted(path.name for path in exports.glob("synthetic_*.csv")) == sorted(report["synthetic_files"])
+    bundle = load_catboost_bundle(output / CATBOOST_FILENAME)
+    assert bundle["training"]["devices"] == 4
+    assert bundle["training"]["examples"] == 48 + 12 * selected_count
