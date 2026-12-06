@@ -1,0 +1,16 @@
+**
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+!runtime_app.py
+!.streamlit/
+!.streamlit/config.toml
+!.streamlit/runtime_demo.css
+!assets/
+!assets/*.jpg
+!examples/
+!examples/runtime_prediction.json
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/

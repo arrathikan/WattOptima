@@ -123,6 +123,10 @@ python -m wattoptima check-catboost \
   --predictions-file data/models/runtime/held_out_predictions.csv
 ```
 
+## Deployment
+
+GitHub Actions tests pull requests and publishes health-checked updates to a configured production EC2 instance after changes reach main. See the [production setup and rollback guide](deploy/README.md).
+
 ## Future Implementation
 
 - **Expand the benchmark dataset** to cover more laptops, file types, file sizes, and power settings. Evaluate predictions on previously unseen devices.
