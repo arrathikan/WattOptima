@@ -1,6 +1,7 @@
 """Streamlit entry point for the WattOptima ZIP runtime estimator."""
 
 import os
+from base64 import b64encode
 from html import escape
 from pathlib import Path
 
@@ -13,25 +14,40 @@ from wattoptima.runtime_demo import FILE_TYPES, MODEL_PATH_ENV, make_request, su
 
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL_PATH = PROJECT_DIR / DEFAULT_OUTPUT_DIR / CATBOOST_FILENAME
-REPOSITORY = "https://github.com/arrathikan/WattOptima"
-DATASET = f"{REPOSITORY}/blob/main/datasets/wattoptima_runtime_v1.csv"
 ZIP_LEVELS = {1: "1 · Fast", 6: "6 · Balanced", 9: "9 · Maximum compression"}
 CPU_ARCHITECTURES = ("arm64", "aarch64", "x86_64", "AMD64", "x86", "i686", "armv7l", "riscv64", "ppc64le")
 DEMO_SAMPLE = "mixed-shake256-v1:20260413:100000000"
 
 
-def render_header():
+def render_header(active_path):
+    base = st.get_option("server.baseUrlPath").strip("/")
+    home = escape(f"/{base}/" if base else "/", quote=True)
+    estimator_current = ' aria-current="page"' if not active_path else ""
+    about_current = ' aria-current="page"' if active_path == "about" else ""
     st.html(f"""
         <header class="wattoptima-header">
-            <a class="wattoptima-brand" href="#estimator">
+            <a class="wattoptima-brand" href="{home}">
                 <span class="wattoptima-mark" aria-hidden="true"></span>WattOptima
             </a>
-            <nav aria-label="WattOptima">
-                <a href="#estimator">Estimator</a>
-                <a href="#about">About</a>
-                <a href="{REPOSITORY}">GitHub</a>
+            <nav aria-label="Main">
+                <a href="{home}"{estimator_current}>Estimator</a>
+                <a href="{home}about"{about_current}>About</a>
             </nav>
         </header>
+    """)
+
+
+def render_intro():
+    image = b64encode((PROJECT_DIR / "assets" / "zip-laptop.jpg").read_bytes()).decode("ascii")
+    st.html(f"""
+        <section class="wattoptima-intro" aria-labelledby="estimator-title">
+            <div>
+                <h1 id="estimator-title">Estimate ZIP compression time</h1>
+                <p>Choose a sample and enter your laptop details to estimate how long compression will take.</p>
+            </div>
+            <img src="data:image/jpeg;base64,{image}" width="720" height="480"
+                 alt="Open laptop displaying a ZIP archive icon on a teal screen">
+        </section>
     """)
 
 
@@ -131,9 +147,15 @@ def render_inputs(bundle, samples, architectures):
             feedback.error(str(exc))
         else:
             st.session_state.last_prediction = {"sample": sample, "prediction": prediction, "laptop": laptop}
+            revision = st.session_state.get("prediction_revision", 0) + 1
+            st.session_state.prediction_revision = revision
+            return revision
+    return None
 
 
-def render_estimator(model_path):
+def render_estimator():
+    render_intro()
+    model_path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH)
     bundle, samples, architectures = None, {}, []
     try:
         candidate = load_catboost_bundle(model_path.expanduser())
@@ -146,31 +168,60 @@ def render_estimator(model_path):
     with st.container(key="runtime_workspace"):
         inputs, results = st.columns([3, 2], gap="medium")
         with inputs.container(key="compression_form"):
-            render_inputs(bundle, samples, architectures)
-        with results.container(key="runtime_result"):
+            revision = render_inputs(bundle, samples, architectures)
+        result_key = f"runtime_result_fresh_{revision}" if revision is not None else "runtime_result"
+        with results.container(key=result_key):
             render_result(st.session_state.get("last_prediction"), available=bundle is not None)
 
 
 def render_about():
+    image = b64encode((PROJECT_DIR / "assets" / "zip-benchmark-setup.jpg").read_bytes()).decode("ascii")
     with st.container(key="runtime_about"):
-        st.header("About WattOptima", anchor="about")
-        st.write(
-            "WattOptima estimates how long it takes to compress a benchmark file on your laptop. "
-            "Its CatBoost model learned from measured ZIP runtimes across different laptops, samples, and compression levels."
-        )
-        st.markdown(f"[Benchmark dataset]({DATASET}) · [Project on GitHub]({REPOSITORY})")
+        st.title("About WattOptima")
+        st.html(f"""
+            <div class="wattoptima-about-grid">
+                <figure class="wattoptima-about-image">
+                    <img src="data:image/jpeg;base64,{image}" width="736" height="920"
+                         alt="Two laptops on a workbench showing a ZIP progress bar and a timing chart">
+                    <figcaption>Illustration of a ZIP benchmarking setup</figcaption>
+                </figure>
+                <div class="wattoptima-about-copy">
+                    <section>
+                        <h2>What it predicts</h2>
+                        <p>WattOptima estimates the time it takes to ZIP a benchmark file. V1 supports
+                           generated test files and bundled text, CSV, and JPEG samples. The CatBoost
+                           model uses the sample, ZIP level, and any hardware details you enter.</p>
+                    </section>
+                    <section>
+                        <h2>How the data was collected</h2>
+                        <p>The published dataset contains 865 measured runs across 25 sessions on several
+                           laptops. Most sessions ran each workload three times. The median of each
+                           job’s repeated runs became its measured runtime.</p>
+                    </section>
+                    <section>
+                        <h2>How the model was tested</h2>
+                        <p>Each test round reserved one entire laptop for evaluation. The model
+                           learned from the other laptops, then predicted the same jobs on the
+                           reserved laptop. Comparing those estimates with measured times shows
+                           how the model performs on hardware it has not seen before.</p>
+                    </section>
+                </div>
+            </div>
+        """)
 
 
 def main():
-    st.set_page_config(page_title="WattOptima", layout="wide")
+    st.set_page_config(
+        page_title="WattOptima", layout="wide",
+        menu_items={"Get help": None, "Report a bug": None, "About": None},
+    )
+    page = st.navigation([
+        st.Page(render_estimator, title="Estimator", default=True),
+        st.Page(render_about, title="About", url_path="about"),
+    ], position="hidden")
     st.html(PROJECT_DIR / ".streamlit" / "runtime_demo.css")
-    render_header()
-    with st.container(key="runtime_intro"):
-        st.title("How long will this file take to ZIP?", anchor="estimator")
-        st.write("Pick a benchmark file and tell us a little about your laptop for a runtime estimate.")
-    model_path = Path(os.environ.get(MODEL_PATH_ENV) or DEFAULT_MODEL_PATH)
-    render_estimator(model_path)
-    render_about()
+    render_header(page.url_path)
+    page.run()
 
 
 if __name__ == "__main__":

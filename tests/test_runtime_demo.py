@@ -32,6 +32,8 @@ def candidates(tmp_path_factory):
     copyfile(ROOT / "runtime_app.py", project / "runtime_app.py")
     (project / ".streamlit").mkdir()
     copyfile(ROOT / ".streamlit/runtime_demo.css", project / ".streamlit/runtime_demo.css")
+    (project / "assets").mkdir()
+    copyfile(ROOT / "assets/zip-laptop.jpg", project / "assets/zip-laptop.jpg")
     with (ROOT / "tests/fixtures/sample_v3.csv").open(newline="") as source:
         reader = csv.DictReader(source)
         fields = reader.fieldnames
@@ -139,10 +141,10 @@ def test_app_calls_catboost_and_matches_direct_and_cli_inference(candidates, tmp
     monkeypatch.setattr(CatBoostRegressor, "predict", predict_sentinel)
     app = AppTest.from_file(project / "runtime_app.py").run()
     assert not app.exception
-    assert app.title[0].value == "How long will this file take to ZIP?"
-    assert app.markdown[0].value == (
-        "Pick a benchmark file and tell us a little about your laptop for a runtime estimate."
-    )
+    intro = next(element.value for element in app.get("html") if 'class="wattoptima-intro"' in element.value)
+    assert "Estimate ZIP compression time" in intro
+    assert "Choose a sample and enter your laptop details to estimate how long compression will take." in intro
+    assert 'alt="Open laptop displaying a ZIP archive icon on a teal screen"' in intro
     assert any("Your estimate will appear here." in element.value for element in app.get("html"))
     assert not app.table and not app.dataframe
     assert [element.label for element in app.button] == ["Estimate ZIP time"]

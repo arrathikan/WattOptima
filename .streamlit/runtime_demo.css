@@ -81,29 +81,53 @@
     min-height: 2.75rem;
     font-size: 1rem;
     font-weight: 600;
+    border-block-end: 2px solid transparent;
 }
 
-.st-key-runtime_intro {
+.wattoptima-header nav [aria-current="page"] {
+    color: var(--watt-accent);
+    border-block-end-color: currentColor;
+    font-weight: 750;
+}
+
+.wattoptima-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(10rem, 20vw, 14rem);
+    align-items: center;
+    gap: clamp(.85rem, 3vw, 2.25rem);
     padding-block: .75rem .25rem;
-    gap: .45rem;
 }
 
-.st-key-runtime_intro h1 {
+.wattoptima-intro h1,
+.st-key-runtime_about h1 {
     color: var(--watt-ink);
-    font-size: clamp(2rem, 1.15rem + 3vw, 4.1rem);
+    font-size: clamp(2rem, 1.15rem + 3vw, 3.85rem);
     line-height: 1.08;
     letter-spacing: -.045em;
     padding-block: .35rem .4rem;
 }
 
-.st-key-runtime_intro p {
+.wattoptima-intro p {
     color: var(--watt-muted);
     font-size: clamp(1rem, .9rem + .4vw, 1.18rem);
     line-height: 1.55;
+    margin: .55rem 0 0;
+}
+
+.wattoptima-intro h1 {
+    margin: 0;
+    padding: 0;
+}
+
+.wattoptima-intro img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: .75rem;
 }
 
 .st-key-compression_form,
-.st-key-runtime_result {
+[class*="st-key-runtime_result"] {
     border: 1px solid var(--watt-line);
     border-radius: 1rem;
     padding: clamp(1rem, 2.5vw, 1.7rem);
@@ -114,12 +138,30 @@
     gap: .75rem;
 }
 
-.st-key-runtime_result {
+[class*="st-key-runtime_result"] {
     background: #eaf2e9;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+    [class*="st-key-runtime_result_fresh_"] {
+        animation: wattoptima-result-in 220ms ease-out;
+    }
+}
+
+@keyframes wattoptima-result-in {
+    from {
+        opacity: .45;
+        transform: translateY(6px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 .st-key-compression_form h3,
-.st-key-runtime_result h3,
+[class*="st-key-runtime_result"] h3,
 .st-key-runtime_about h2 {
     color: var(--watt-ink);
     letter-spacing: -.025em;
@@ -176,8 +218,7 @@
 }
 
 .wattoptima-header a:focus-visible,
-.st-key-runtime_workspace button:focus-visible,
-.st-key-runtime_about a:focus-visible {
+.st-key-runtime_workspace button:focus-visible {
     outline: 3px solid var(--watt-accent);
     outline-offset: 3px;
     border-radius: .2rem;
@@ -212,7 +253,7 @@
     color: var(--watt-muted);
 }
 
-.st-key-runtime_result dl.wattoptima-result-details {
+[class*="st-key-runtime_result"] dl.wattoptima-result-details {
     margin: 1.15rem 0 0;
     padding-inline-start: 0;
 }
@@ -237,28 +278,90 @@
 }
 
 .st-key-runtime_about {
-    border-block-start: 1px solid var(--watt-line);
-    margin-block-start: 1rem;
-    padding-block: .55rem;
+    padding-block: .75rem;
+    container-type: inline-size;
 }
 
-.st-key-runtime_about p {
+.wattoptima-about-grid {
+    display: grid;
+    gap: clamp(1rem, 3vw, 2.25rem);
+    align-items: start;
+}
+
+.st-key-runtime_about .wattoptima-about-image {
+    margin: 0;
+}
+
+.wattoptima-about-image img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 1rem;
+}
+
+.wattoptima-about-image figcaption {
+    margin-block-start: .55rem;
+    color: var(--watt-muted);
+    font-size: .95rem;
+}
+
+.wattoptima-about-copy {
+    padding: clamp(1rem, 2.5vw, 1.75rem);
+    background: #fffefb;
+    border: 1px solid var(--watt-line);
+    border-radius: 1rem;
+}
+
+.wattoptima-about-copy section + section {
+    margin-block-start: 1rem;
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--watt-line);
+}
+
+.st-key-runtime_about .wattoptima-about-copy p {
     color: var(--watt-muted);
     max-width: 72ch;
+    margin: .35rem 0 0;
+    font-size: 1.08rem;
+    line-height: 1.65;
 }
 
 .st-key-runtime_about h2 {
-    font-size: 1.75rem;
+    font-size: 1.45rem;
 }
 
-.st-key-runtime_about a {
-    color: var(--watt-accent);
-    text-underline-offset: .2em;
+@container (min-width: 46rem) {
+    .wattoptima-about-grid {
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    }
+
+    .wattoptima-about-image {
+        grid-area: 1 / 2;
+    }
+
+    .wattoptima-about-image img {
+        aspect-ratio: 4 / 5;
+    }
+
+    .wattoptima-about-copy {
+        grid-area: 1 / 1;
+    }
 }
 
 @media (max-width: 48rem) {
     [data-testid="stMainBlockContainer"] {
         padding-top: 2.6rem;
+    }
+
+    .wattoptima-intro {
+        grid-template-columns: minmax(0, 1fr) clamp(5.5rem, 19vw, 9rem);
+        align-items: start;
+    }
+
+    .wattoptima-intro img {
+        margin-block-start: .4rem;
     }
 
     .st-key-runtime_workspace [data-testid="stHorizontalBlock"] {
@@ -270,5 +373,15 @@
         flex: 1 1 auto;
         width: 100%;
         min-width: 0;
+    }
+}
+
+@media (max-width: 24rem) {
+    .wattoptima-intro {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .wattoptima-intro img {
+        display: none;
     }
 }
